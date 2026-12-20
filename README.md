@@ -22,7 +22,7 @@ Download the latest APK from [Releases](../../releases) and open it on your phon
 
 `./gradlew assembleDebug` with JDK 17+ and Android SDK 36. `python3 tools/build_data.py` refreshes the bundled data.
 
-Pushing a tag like `v2.6` publishes a signed release. The signing key lives in the `SYFER_SIGNING` repository secret as `password:base64-of-keystore`, never in the repo. Forks need their own key.
+To publish a signed release of the current version, press Run workflow on the Build action (or push a tag like `v2.6`). The signing key lives in the `SYFER_SIGNING` repository secret as `password:base64-of-keystore`, never in the repo. Forks need their own key.
 
 ## Credits
 
