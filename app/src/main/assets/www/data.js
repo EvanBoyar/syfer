@@ -401,16 +401,30 @@
    *  A/B/C the posted grade · As/Bs/Cs what its latest score earns, where that isn't the posted grade
    *  (contesting a B or C; inspected and still waiting to be graded; or a posted grade overtaken by a
    *  newer, worse inspection that hasn't been graded yet) · P pending · N never inspected. */
+  /** The inspection a starred letter comes from: { score, date, from }, or null when the posted
+   *  grade stands. The worse result always wins: a pending grade's own score, or any later
+   *  not-yet-graded visit that scored worse than it (or worse than a posted A/B/C).
+   *  from: 'pending' | 'later' (pending, then a worse visit) | 'newer' (posted grade overtaken) | 'ungraded'. */
+  function basis(s) {
+    var later = s.lscore != null && s.lscore >= 14 && s.ldate > s.gradeDate;
+    if (s.grade === 'Z' || s.grade === 'P') {
+      var b = s.pscore != null && s.pscore >= 14 ? { score: s.pscore, date: s.gradeDate, from: 'pending' } : null;
+      if (later && (!b || s.lscore > b.score)) b = { score: s.lscore, date: s.ldate, from: 'later' };
+      return b;
+    }
+    if (/^[ABC]$/.test(s.grade)) return newerScore(s) != null ? { score: s.lscore, date: s.ldate, from: 'newer' } : null;
+    return s.lscore != null ? { score: s.lscore, date: s.ldate, from: 'ungraded' } : null;
+  }
   function kind(s) {
     if (s.closed) return 'X';
-    var st = starGrade(s.grade, s.pscore);
-    if (st) return st + 's';
-    if (s.grade === 'Z' || s.grade === 'P') return s.lclosed ? 'R' : 'P';
-    // A posted grade that a newer, worse, not-yet-graded inspection has overtaken counts as that newer result.
-    var newer = newerScore(s);
-    if (newer != null) return letterFor(newer) + 's';
+    var b = basis(s);
+    if (s.grade === 'Z' || s.grade === 'P') {
+      if (b && b.from === 'pending') return letterFor(b.score) + 's';
+      if (s.lclosed) return 'R';
+      return b ? letterFor(b.score) + 's' : 'P';
+    }
+    if (b) return letterFor(b.score) + 's';
     if (s.grade === 'A' || s.grade === 'B' || s.grade === 'C') return s.grade;
-    if (s.lscore != null) return letterFor(s.lscore) + 's';
     return 'N';
   }
   var SEVERITY = { X: 9, R: 8.5, C: 8, Cs: 7, B: 6, Bs: 5, P: 4, As: 1.5, A: 1, N: 0.5 };
@@ -423,7 +437,7 @@
   }
   /** How worrying a restaurant is, for "worst first": standing, then points. */
   function badness(s) {
-    var n = newerScore(s), sc = n != null ? n : s.pscore != null ? s.pscore : s.lscore || 0;
+    var n = newerScore(s), b = basis(s), sc = b ? b.score : s.pscore != null ? s.pscore : s.lscore || 0;
     return SEVERITY[kind(s)] * 1000 + (n != null ? 500 : 0) + Math.min(sc, 400);
   }
 
@@ -570,7 +584,7 @@
   }
 
   root.SyferData = {
-    ready: ready, sync: sync, newerScore: newerScore, letterFor: letterFor, flagged: flagged, refreshVegan: refreshVegan, transit: transit, refreshTransit: refreshTransit, nameScore: nameScore, search: search, detail: detail, kind: kind, starGrade: starGrade, SEVERITY: SEVERITY,
+    ready: ready, sync: sync, newerScore: newerScore, basis: basis, letterFor: letterFor, flagged: flagged, refreshVegan: refreshVegan, transit: transit, refreshTransit: refreshTransit, nameScore: nameScore, search: search, detail: detail, kind: kind, starGrade: starGrade, SEVERITY: SEVERITY,
     all: function () { return list; },
     get: function (camis) { return index[camis] || null; },
     cuisines: function () {

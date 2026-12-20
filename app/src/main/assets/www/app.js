@@ -398,14 +398,13 @@
   function gradeLine(d) {
     var g = d.graded, f = d.focus, s = d.s, k = D.kind(s), pts = function (n) { return n + (n === 1 ? ' point' : ' points'); };
     if (!d.inspections.length) return '<strong>Not inspected yet.</strong><span class="note">The city lists this restaurant but has no inspection on record.</span>';
-    if (k.length === 2 && g && (g.grade === 'Z' || g.grade === 'P')) {
-      return '<strong>Scored in ' + k[0] + ' range</strong> on ' + fmtDate(g.date) + ' with ' + pts(g.score) + '.<span class="note">* The restaurant is contesting this result, so the card in its window reads “Grade Pending” until its hearing.</span>';
-    }
-    if (k.length === 2 && D.newerScore(s) != null) {
-      return '<strong>Scored in ' + k[0] + ' range</strong> on ' + fmtDate(s.ldate) + ' with ' + pts(s.lscore) + '.<span class="note">* The card in its window still says ' + s.grade + ', issued ' + fmtDate(s.gradeDate) + '. The city doesn’t issue a new grade until a follow-up visit, so this is what its latest score would earn.</span>';
-    }
-    if (k.length === 2) {
-      return '<strong>Scored in ' + k[0] + ' range</strong> on ' + fmtDate(s.ldate) + ' with ' + pts(s.lscore) + '.<span class="note">* No grade is posted for this restaurant yet. The city sets one at a follow-up visit, so this is what its latest score would earn.</span>';
+    var b = k.length === 2 ? D.basis(s) : null;
+    if (b) {
+      var lead = '<strong>Scored in ' + k[0] + ' range</strong> on ' + fmtDate(b.date) + ' with ' + pts(b.score) + '.<span class="note">* ';
+      if (b.from === 'pending') return lead + 'The restaurant is contesting this result, so the card in its window reads “Grade Pending” until its hearing.</span>';
+      if (b.from === 'later') return lead + 'The card in its window has read “Grade Pending” since ' + fmtDate(s.gradeDate) + (s.pscore != null ? ' (' + pts(s.pscore) + ')' : '') + '. This later visit scored worse.</span>';
+      if (b.from === 'newer') return lead + 'The card in its window still says ' + s.grade + ', issued ' + fmtDate(s.gradeDate) + '. The city doesn’t issue a new grade until a follow-up visit, so this is what its latest score would earn.</span>';
+      return lead + 'No grade is posted for this restaurant yet. The city sets one at a follow-up visit, so this is what its latest score would earn.</span>';
     }
     if (g && (g.grade === 'Z' || g.grade === 'P')) return '<strong>Grade pending</strong> since ' + fmtDate(g.date) + '.';
     if (!g || !/^[ABC]$/.test(g.grade)) return '<strong>No grade yet.</strong>';
@@ -415,6 +414,13 @@
         (f.score >= 14 ? ' (' + D.letterFor(f.score) + ' range). No new grade is given until a follow-up visit.' : '.') + '</span>';
     }
     return h;
+  }
+  /** A short line under an inspection saying how it relates to the grade shown. */
+  function inspNote(i, s) {
+    var k = D.kind(s), b = k.length === 2 ? D.basis(s) : null;
+    if (b && i.date === b.date && i.score === b.score) return '<span class="inote on">The ' + k[0] + '* comes from this visit</span>';
+    if (/compliance/i.test(i.type)) return '<span class="inote">Doesn’t count toward the grade</span>';
+    return '';
   }
   function bannerHTML(d) {
     var s = d.s, k = D.kind(s);
@@ -457,7 +463,7 @@
     var f = d.focus;
     if (f) {
       h += '<section class="sect"><h3>Latest inspection</h3><div class="panel">' +
-        '<div class="insp-head"><div class="insp-date">' + fmtDate(f.date) + '</div><div class="insp-type">' + esc(typeLabel(f.type)) + '</div></div>' +
+        '<div class="insp-head"><div class="insp-date">' + fmtDate(f.date) + '</div><div class="insp-type">' + esc(typeLabel(f.type)) + '</div>' + inspNote(f, s) + '</div>' +
         (f.score != null ? scoreHTML(f) : '<p class="plain" style="padding-top:8px">' + countsText(f).replace(/<\/?b>/g, '') + '. This kind of visit isn’t scored.</p>') +
         inspectionBody(f, true) + '</div></section>';
     }
@@ -466,7 +472,7 @@
       h += '<section class="sect"><h3>Earlier inspections</h3><div class="panel">' + rest.map(function (i) {
         var res = (i.score != null ? i.score + (i.score === 1 ? ' pt' : ' pts') : '') + (i.grade ? gchip(i.grade, i.score) : '');
         return '<div class="hist"><button class="hist-head" data-act="toggle" aria-expanded="false">' +
-          '<span><span class="hist-date">' + fmtDate(i.date) + '</span><br><span class="hist-sub">' + esc(typeLabel(i.type)) + '<br>' + countsText(i) +
+          '<span><span class="hist-date">' + fmtDate(i.date) + '</span><br><span class="hist-sub">' + esc(typeLabel(i.type)) + '<br>' + countsText(i) + (inspNote(i, s) ? '<br>' + inspNote(i, s) : '') +
           (D.isClosure(i.action) ? ', <b>closed</b>' : '') + '</span></span>' +
           '<span class="hist-res">' + res + '</span>' + CHEV + '</button>' +
           '<div class="hist-body" hidden>' + inspectionBody(i, false) + '</div></div>';

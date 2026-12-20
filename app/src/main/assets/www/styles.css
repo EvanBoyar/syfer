@@ -384,3 +384,7 @@ a { color: inherit; }
 .zform #zone-msg:empty { display: none; }
 .notif .foot { margin-top: 10px; }
 .notif .foot { padding: 0; }
+
+/* ---------- How an inspection relates to the grade shown ---------- */
+.inote { display: inline-block; margin-top: 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.inote.on { color: var(--ink); }
