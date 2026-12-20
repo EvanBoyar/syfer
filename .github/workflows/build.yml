@@ -1,0 +1,50 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to publish a release when a version tag is pushed
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Refresh the bundled data snapshot. If a source is down, the committed snapshot is used.
+      - run: python3 tools/build_data.py || echo "Data refresh failed; building with the committed snapshot"
+
+      # Every push: an unsigned-by-us debug build, as a check that the project still builds.
+      - run: ./gradlew --no-daemon assembleDebug lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Syfer-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      # Version tags (v2.6, ...): build with the release key and publish it as a GitHub Release.
+      - name: Build the signed release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SYFER_KEYSTORE_BASE64 }}
+          SYFER_KEYSTORE_PASSWORD: ${{ secrets.SYFER_KEYSTORE_PASSWORD }}
+          SYFER_KEY_ALIAS: syfer
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "The SYFER_KEYSTORE_BASE64 secret is not set"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/syfer-release.p12"
+          export SYFER_KEYSTORE="$RUNNER_TEMP/syfer-release.p12"
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "Syfer-${GITHUB_REF_NAME#v}.apk"
+          rm -f "$RUNNER_TEMP/syfer-release.p12"
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "Syfer-${GITHUB_REF_NAME#v}.apk" --title "Syfer ${GITHUB_REF_NAME#v}" --generate-notes

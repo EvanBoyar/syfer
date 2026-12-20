@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Syfer Restaurants</string>
+    <string name="alert_channel">Dining alerts</string>
+    <string name="saved_channel">Saved restaurants</string>
+</resources>
