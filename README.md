@@ -54,14 +54,15 @@ Requirements: JDK 17 or newer and the Android SDK (API 36).
 
 Pushing a tag like `v2.6` makes GitHub Actions refresh the data, build a signed APK and publish it as a release.
 
-Android only installs an update over an existing copy when both are signed with the same key, so every release is signed with one long-lived key. That key is not in this repository. The workflow reads it from two repository secrets:
+Android only installs an update over an existing copy when both are signed with the same key, so every release is signed with one long-lived key. That key is not in this repository. The workflow reads it from one repository secret, `SYFER_SIGNING`, which is the keystore password, a colon, and the PKCS12 keystore as base64:
 
-- `SYFER_KEYSTORE_BASE64`: the PKCS12 keystore, base64-encoded (`base64 -w0 syfer-release.p12`)
-- `SYFER_KEYSTORE_PASSWORD`: its password (the key alias is `syfer`)
+    echo "PASSWORD:$(base64 -w0 syfer-release.p12)"
+
+The key alias is `syfer`.
 
 To sign a build on your own machine, set `SYFER_KEYSTORE` to the keystore's path and `SYFER_KEYSTORE_PASSWORD`, then run `./gradlew assembleRelease`. Without them the release build comes out unsigned.
 
-If you fork this, create your own key (`keytool -genkeypair -storetype PKCS12 -keystore my.p12 -alias syfer -keyalg RSA -keysize 2048 -validity 10950`) and set the two secrets. A phone that has the original Syfer must uninstall it first, because the keys differ.
+If you fork this, create your own key (`keytool -genkeypair -storetype PKCS12 -keystore my.p12 -alias syfer -keyalg RSA -keysize 2048 -validity 10950`) and set that secret. A phone that has the original Syfer must uninstall it first, because the keys differ.
 
 Release fingerprint (SHA-256): `C0:8E:B6:6A:4D:82:38:AB:03:F4:6A:57:CB:BD:79:92:D3:B5:B0:9A:FD:DF:C1:77:30:04:5F:E6:36:9A:C7:58`
 
