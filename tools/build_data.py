@@ -15,6 +15,7 @@ Only the Python standard library is needed. The app also updates itself from the
 city's live data, so this snapshot is the starting point, not the only source.
 """
 import unicodedata
+import math
 import csv, io, json, math, os, re, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -166,12 +167,46 @@ def main():
     moved = 0
     for r in restaurants:
         c = centre.get(r['bbl'])
+        if r['slat']: r['door'] = (r['slat'], r['slng'])
         # Ignore a lot centre implausibly far from the street address (bad lot id).
         if c and r['slat'] and metres(r['slat'], r['slng'], c[0], c[1]) < 400:
             r['lat'], r['lng'], r['lot'] = c[0], c[1], 1; moved += 1
         elif c and not r['slat']:
             r['lat'], r['lng'], r['lot'] = c[0], c[1], 1; moved += 1
     print('  %d of %d restaurants placed on their lot' % (moved, len(restaurants)), flush=True)
+
+    # ------------------------------------------ one lot, several storefronts
+    # A row of shops is often a single tax lot, which would stack every restaurant on its centre.
+    # The city also gives each address a point on the street by its door. For lots holding more
+    # than one address, start from that point and step off the street into the building.
+    by_lot = {}
+    for r in restaurants:
+        if r['lot'] and r.get('door'): by_lot.setdefault(r['bbl'], []).append(r)
+    spread = 0
+    for group in by_lot.values():
+        if len({(r['building'], r['street']) for r in group}) < 2: continue
+        centre = (group[0]['lat'], group[0]['lng'])
+        k = math.cos(math.radians(centre[0]))
+        to_m = lambda p: ((p[1] - centre[1]) * 111320 * k, (p[0] - centre[0]) * 110540)     # metres east, north of the lot centre
+        streets = {}
+        for r in group: streets.setdefault(r['street'], []).append(r)
+        for rs in streets.values():
+            pts = [to_m(r['door']) for r in rs]
+            a, b = max(((p, q) for p in pts for q in pts), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
+            run = math.hypot(b[0] - a[0], b[1] - a[1])
+            for r, p in zip(rs, pts):
+                if run >= 4:        # the doors trace the street: step sideways off it, toward the lot
+                    ux, uy = (b[0] - a[0]) / run, (b[1] - a[1]) / run
+                    side = -((0 - a[0]) * -uy + (0 - a[1]) * ux)       # signed distance from the street line to the lot centre
+                    nx, ny = (uy, -ux) if side > 0 else (-uy, ux)
+                    step = min(max(abs(side) * 0.6, 8), 20)
+                else:               # one door on this street: step toward the lot centre
+                    d = math.hypot(p[0], p[1]) or 1
+                    nx, ny, step = -p[0] / d, -p[1] / d, min(d * 0.6, 18)
+                x, y = p[0] + nx * step, p[1] + ny * step
+                r['lat'], r['lng'] = round(centre[0] + y / 110540, 6), round(centre[1] + x / (111320 * k), 6)
+                spread += 1
+    print('  %d restaurants on shared lots moved to their own storefront' % spread, flush=True)
 
     # ------------------------------------------- addresses the city left blank
     # Some records have a street address but no coordinates. NYC's own geocoder fills most of them.

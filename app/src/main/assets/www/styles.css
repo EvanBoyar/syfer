@@ -449,3 +449,6 @@ a { color: inherit; }
 /* ---------- Points beside each violation ---------- */
 .vtag, .vpts { display: inline; font-size: 0.875rem; }
 .vpts { color: var(--muted); }
+
+#share-bar { align-items: flex-start; color: var(--ink); }
+#share-bar .textbtn { flex: none; }

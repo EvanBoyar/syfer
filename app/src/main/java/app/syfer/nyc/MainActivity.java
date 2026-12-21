@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setSupportZoom(false);
-        s.setUserAgentString(s.getUserAgentString() + " Syfer/2.14"); // identify the app to the map tile server
+        s.setUserAgentString(s.getUserAgentString() + " Syfer/2.15"); // identify the app to the map tile server
         s.setTextZoom(Math.round(getResources().getConfiguration().fontScale * 100)); // respect system font size
 
         web.addJavascriptInterface(new Bridge(), "SyferNative");
@@ -180,31 +180,40 @@ public class MainActivity extends Activity {
      * Google Maps shares short links (maps.app.goo.gl/...). Follow the redirects,
      * on Google's own hosts only, until the full link with the place in it appears.
      */
-    private static String followMapsLink(String start) {
+    /**
+     * Follows a Google Maps short link to the full place link. Returns { link, problem }:
+     * problem is "" when the place link was reached, otherwise "timeout", "network",
+     * "status 429" (Google answered with that HTTP status) or "page" (Google sent
+     * something other than a place, such as a robot check).
+     */
+    private static String[] followMapsLink(String start) {
         String current = start;
         try {
             for (int hop = 0; hop < 6; hop++) {
                 URL url = new URL(current);
-                if (!"https".equals(url.getProtocol()) || !isGoogleHost(url.getHost())) return hop == 0 ? "" : current;
-                if (current.contains("/maps/place/") || current.contains("/@")) return current;
+                if (!"https".equals(url.getProtocol()) || !isGoogleHost(url.getHost())) return new String[] {hop == 0 ? "" : current, "page"};
+                if (current.contains("/maps/place/") || current.contains("/@")) return new String[] {current, ""};
                 HttpURLConnection c = (HttpURLConnection) url.openConnection();
                 try {
                     c.setInstanceFollowRedirects(false);
                     c.setConnectTimeout(6000);
                     c.setReadTimeout(6000);
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Syfer/2.14");
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Syfer/2.15");
                     int code = c.getResponseCode();
                     String location = c.getHeaderField("Location");
-                    if (code < 300 || code >= 400 || location == null) return current;
+                    if (code >= 400) return new String[] {current, "status " + code};
+                    if (code < 300 || location == null) return new String[] {current, "page"};
                     current = new URL(url, location).toString();
                 } finally {
                     c.disconnect();
                 }
             }
+        } catch (java.net.SocketTimeoutException e) {
+            return new String[] {"", "timeout"};
         } catch (IOException | RuntimeException e) {
-            return "";
+            return new String[] {"", "network"};
         }
-        return current;
+        return new String[] {current, "page"};
     }
 
     // ------------------------------------------------------------------ Back
@@ -353,11 +362,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void resolveLink(final String url, final String id) {
             new Thread(() -> {
-                final String full = followMapsLink(url == null ? "" : url);
+                final String[] found = followMapsLink(url == null ? "" : url);
                 runOnUiThread(() -> {
                     if (destroyed) return;
                     web.evaluateJavascript("window.__syferResolved&&window.__syferResolved("
-                            + JSONObject.quote(id) + "," + JSONObject.quote(full) + ")", null);
+                            + JSONObject.quote(id) + "," + JSONObject.quote(found[0]) + "," + JSONObject.quote(found[1]) + ")", null);
                 });
             }).start();
         }

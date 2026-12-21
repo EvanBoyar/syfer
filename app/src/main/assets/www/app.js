@@ -853,7 +853,7 @@
     if (picked) picked.setData({ type: 'FeatureCollection', features: group ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [group[0].lng, group[0].lat] } }] : [] });
     if (!group) { card.hidden = true; card.innerHTML = ''; return; }
     group = group.slice().sort(function (a, b) { return D.SEVERITY[D.kind(b)] - D.SEVERITY[D.kind(a)]; });
-    card.innerHTML = '<div class="map-card-head"><span>' + (group.length === 1 ? '1 restaurant here' : group.length + ' restaurants at this address') + '</span>' +
+    card.innerHTML = '<div class="map-card-head"><span>' + (group.length === 1 ? '1 restaurant here' : group.length + (group.every(function (r) { return r.building === group[0].building && r.street === group[0].street; }) ? ' restaurants at this address' : ' restaurants at this spot')) + '</span>' +
       '<button class="iconbtn small" data-act="map-close" aria-label="Close">' + CLOSE + '</button></div>' +
       '<div class="map-card-list">' + group.map(function (s) { return rowHTML(s); }).join('') + '</div>';
     card.hidden = false;
@@ -1024,14 +1024,20 @@
   }
 
   var resolving = {};
-  window.__syferResolved = function (id, url) { var fn = resolving[id]; delete resolving[id]; if (fn) fn(url || ''); };
+  window.__syferResolved = function (id, url, problem) { var fn = resolving[id]; delete resolving[id]; if (fn) fn(url || '', problem || ''); };
   /** Short maps.app.goo.gl links hide the place; the Android shell follows them for us. */
   function expandLink(info) {
     return new Promise(function (done) {
       if (info.lat != null || !info.link || !(NATIVE && NATIVE.resolveLink) || /\/maps\/place\//.test(info.link)) return done();
       var id = 'r' + Date.now();
-      var timer = setTimeout(function () { delete resolving[id]; done(); }, 8000);
-      resolving[id] = function (url) { clearTimeout(timer); if (url) readMapsURL(url, info); done(); };
+      var timer = setTimeout(function () { delete resolving[id]; info.linkProblem = 'timeout'; done(); }, 15000);
+      resolving[id] = function (url, problem) {
+        clearTimeout(timer);
+        if (url) readMapsURL(url, info);
+        // Only a problem if the link gave us nothing to go on.
+        if (!info.street && info.lat == null) info.linkProblem = problem || 'page', info.linkWas = url;
+        done();
+      };
       try { NATIVE.resolveLink(info.link, id); } catch (e) { clearTimeout(timer); delete resolving[id]; done(); }
     });
   }
@@ -1076,10 +1082,28 @@
     });
   }
 
-  var share = { token: 0 };
+  /** Why the Google Maps link couldn't be read, in a sentence. */
+  function linkProblemText(info) {
+    var p = info.linkProblem || '', sorry = /\/sorry\//.test(info.linkWas || '');
+    if (p === 'timeout') return 'Google took too long to answer.';
+    if (p === 'network') return 'The connection to Google failed.';
+    if (sorry || p === 'status 429') return 'Google asked for a robot check, which Syfer can’t pass.';
+    if (/^status /.test(p)) return 'Google refused the request (error ' + p.slice(7) + ').';
+    var host = '';
+    try { host = new URL(info.linkWas).hostname; } catch (e) { /* none */ }
+    return 'Google sent a page instead of the place' + (host ? ' (' + host + ')' : '') + '.';
+  }
+  function shareBar(info) {
+    var bar = $('share-bar');
+    bar.hidden = !info;
+    if (info) bar.innerHTML = '<span>Couldn’t read the Google Maps link, so this is a search by name only. ' + esc(linkProblemText(info)) + '</span><button class="textbtn" data-act="share-retry">Try again</button>';
+  }
+
+  var share = { token: 0, last: null };
   function handleShare(payload) {
     var info = parseShare(payload);
     if (!info.name && !info.phone && !info.link) return;
+    share.last = payload; shareBar(null);
     while (backStack.length) backStack.pop()();
     setTab('explore');
     var token = ++share.token;
@@ -1099,6 +1123,7 @@
       renderChips();
       runExplore();
       if (hit) openDetail(hit.camis);
+      else if (info.linkProblem && !info.atAddress) shareBar(info);
     });
   }
   window.__syferShare = function () {
@@ -1412,7 +1437,7 @@
 
   var ACTIONS = {
     'info': infoSheet,
-    'clear-q': function () { explore.pinned = null; $('q').value = ''; onQuery(true); $('q').focus(); },
+    'clear-q': function () { explore.pinned = null; shareBar(null); $('q').value = ''; onQuery(true); $('q').focus(); },
     'f-sort': function () { optionSheet('Sort', 'sort', '', SORTS); },
     'use-location': useLocation,
     'show-on-map': showOnMap,
@@ -1434,6 +1459,7 @@
     'close-sheet': function () { goBack(); },
     'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; keepFilters(); renderChips(); runExplore(); },
     'retry-explore': function () { runExplore(); },
+    'share-retry': function () { if (share.last) handleShare(share.last); },
     'chips-more': function () { var el = $('chips'); el.scrollBy({ left: el.clientWidth * 0.7, behavior: 'smooth' }); },
     'refresh-near': refreshNear,
     'more-explore': moreExplore,
@@ -1507,7 +1533,7 @@
     clearTimeout(qTimer);
     qTimer = setTimeout(function () {
       if (v.trim() === filters.q.trim()) return;
-      explore.pinned = null;
+      explore.pinned = null; shareBar(null);
       filters.q = v;
       runExplore();
     }, now ? 0 : 120);
