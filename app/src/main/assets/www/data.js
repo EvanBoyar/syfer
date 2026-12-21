@@ -22,6 +22,17 @@
   var DATA_HOST = 'https://data.cityofnewyork.us/resource/';
   var INSPECTIONS = '43nn-pn8j'; // DOHMH restaurant inspection results
   var DAY = 86400000;
+  /** True on mobile data or any connection the phone counts as limited. Big refreshes wait for Wi-Fi. */
+  function metered() {
+    try {
+      var n = window.SyferNative;
+      if (n && n.isMetered) return !!n.isMetered();
+      var c = navigator.connection;
+      return !!c && (c.saveData === true || c.type === 'cellular');
+    } catch (e) { return false; }
+  }
+  /** Is a refresh due? On Wi-Fi, after `days`. On mobile data, only once it is four times overdue. */
+  function due(since, days) { return Date.now() - since > days * DAY * (metered() ? 4 : 1); }
 
   // ---------------------------------------------------------------- helpers
 
@@ -369,7 +380,7 @@
   /** Re-read OpenStreetMap's vegan tags every two weeks (about 400 KB). Keeps what it has if the servers are down. */
   function refreshVegan(force) {
     if (veganBusy || navigator.onLine === false) return Promise.resolve(false);
-    if (!force && Date.now() - veganAt < 14 * DAY) return Promise.resolve(false);
+    if (!force && !due(veganAt, 14)) return Promise.resolve(false);
     veganBusy = true;
     var attempt = function (i) {
       if (i >= OVERPASS.length) return Promise.reject(new Error('no server answered'));
@@ -437,7 +448,7 @@
   function transit() {
     return ready.then(function () { return idb.get('transit'); }).then(function (t) {
       var builtAt = Date.parse(base.built) || 0, have = t && t.data && t.at > builtAt;
-      if (navigator.onLine !== false && Date.now() - (have ? t.at : builtAt) > 30 * DAY) refreshTransit()['catch'](function () {});
+      if (navigator.onLine !== false && due(have ? t.at : builtAt, 30)) refreshTransit()['catch'](function () {});
       return have ? t.data : getJSON('data/transit.json', 30000);
     });
   }
@@ -450,14 +461,15 @@
   /** Bring the list up to date. Resolves true when anything changed. */
   function sync(force) {
     if (syncing) return syncing;
-    if (!force && (navigator.onLine === false || Date.now() - meta.checkedAt < 3 * 3600000)) return Promise.resolve(false);
+    if (!force && (navigator.onLine === false || Date.now() - meta.checkedAt < 6 * 3600000)) return Promise.resolve(false);
     syncing = ready.then(function () {
       return query({ $select: 'max(record_date) as rd' }, 15000);
     }).then(function (rows) {
       var rd = ((rows[0] && rows[0].rd) || '').slice(0, 10);
       meta.checkedAt = Date.now();
       if (!rd) return false;
-      var fullDue = Date.now() - Math.max(meta.fullAt, Date.parse(base.built) || 0) > 7 * DAY;
+      // The full list (about 2.6 MB) is fetched weekly on Wi-Fi; on mobile data only if a month has gone by.
+      var fullDue = due(Math.max(meta.fullAt, Date.parse(base.built) || 0), 7);
       if (rd <= meta.deltaFor && !fullDue) { meta.recordDate = rd; return false; } // the city hasn't published anything new
       var params = { $select: LIVE_SELECT, $group: LIVE_COLS, $limit: 50000 };
       if (!fullDue) params.$having = "max(inspection_date) >= '" + addDays(base.recordDate, -30) + "'";

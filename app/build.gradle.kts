@@ -10,8 +10,8 @@ android {
         applicationId = "app.syfer.nyc"
         minSdk = 30
         targetSdk = 36
-        versionCode = 20
-        versionName = "2.16"
+        versionCode = 21
+        versionName = "2.17"
     }
 
     // The release key never lives in the repository. Builds read it from the environment

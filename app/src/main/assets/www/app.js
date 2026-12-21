@@ -1231,7 +1231,7 @@
       '<h4>The Vegan filter</h4>' +
       '<p>The city records one cuisine per restaurant, so it can’t say that a Caribbean place is also vegan. The Vegan filter adds tags written by OpenStreetMap volunteers, and lets you choose between fully vegan places and any place with vegan options. They cover a few hundred restaurants, not all of them, so treat the results as a starting list. Syfer re-reads the tags every two weeks.</p>' +
       '<h4>Where this comes from, and how fresh it is</h4>' +
-      '<p>Inspection records are from the NYC Department of Health and Mental Hygiene on NYC Open Data. Syfer keeps the whole list on your phone so it works without a connection, and picks up each day’s changes when it’s online. Syfer is independent and not affiliated with the city.</p>' +
+      '<p>Inspection records are from the NYC Department of Health and Mental Hygiene on NYC Open Data. Syfer keeps the whole list on your phone so it works without a connection, and picks up each day’s changes when it’s online. Larger refreshes wait for Wi-Fi. Syfer is independent and not affiliated with the city.</p>' +
       '<p id="data-status">' + esc(dataStatus()) + '</p>' +
       '<button class="btn quiet" data-act="sync" style="margin-top:12px">Refresh the data now</button>' +
       '<p style="margin-top:14px">Map: © OpenStreetMap contributors, OpenFreeMap. Subway lines and stations: MTA open data, refreshed monthly.</p>' +
