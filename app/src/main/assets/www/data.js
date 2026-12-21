@@ -436,6 +436,8 @@
     return letterFor(s.lscore) > s.grade ? s.lscore : null;
   }
   /** How worrying a restaurant is, for "worst first": standing, then points. */
+  /** For "best first": lowest is best. Restaurants with no result at all go last. */
+  function goodness(s) { return kind(s) === 'N' ? 1e9 : badness(s); }
   function badness(s) {
     var n = newerScore(s), b = basis(s), sc = b ? b.score : s.pscore != null ? s.pscore : s.lscore || 0;
     return SEVERITY[kind(s)] * 1000 + (n != null ? 500 : 0) + Math.min(sc, 400);
@@ -531,6 +533,7 @@
     var tie = f.near ? function (a, b) { return a.dist - b.dist; } : byLatest;
     if (f.sort === 'near' && f.near) out.sort(function (a, b) { return a.dist - b.dist; });
     else if (f.sort === 'worst') out.sort(function (a, b) { return badness(b) - badness(a) || tie(a, b); });
+    else if (f.sort === 'best') out.sort(function (a, b) { return goodness(a) - goodness(b) || tie(a, b); });
     else if (f.sort === 'name') out.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : byLatest(a, b); });
     else if (toks.length && f.sort === 'match') out.sort(function (a, b) { return a.rel - b.rel || tie(a, b); });
     else out.sort(byLatest);

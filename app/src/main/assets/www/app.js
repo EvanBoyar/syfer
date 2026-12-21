@@ -144,13 +144,16 @@
 
   var BOROS = ['Manhattan', 'Brooklyn', 'Queens', 'Bronx', 'Staten Island'];
   var GRADES = [['A', 'Grade A'], ['B', 'Grade B'], ['C', 'Grade C'], ['pending', 'Starred: latest score, not the posted grade'], ['none', 'Not inspected yet']];
-  var SORTS = [['near', 'Closest to me'], ['worst', 'Worst results first'], ['latest', 'Latest inspection'], ['name', 'Name, A to Z']];
-  var SORT_LABEL = { near: 'Closest first', worst: 'Worst first', latest: 'Latest first', name: 'A to Z', match: 'Best match' };
+  var SORTS = [['near', 'Closest to me'], ['best', 'Best results first'], ['worst', 'Worst results first'], ['latest', 'Latest inspection'], ['name', 'Name, A to Z']];
+  var SORT_LABEL = { near: 'Closest first', best: 'Best first', worst: 'Worst first', latest: 'Latest first', name: 'A to Z', match: 'Best match' };
   var VEGAN = [['any', 'Fully vegan or vegan options'], ['only', 'Fully vegan only'], ['options', 'Vegan options, but not fully vegan']];
   var CLOSURES = [['now', 'Closed right now'], ['year', 'Closed in the past 12 months']];
 
   // sort starts as "closest to me"; until you pick one yourself, typing a name ranks by best match instead.
   var filters = { q: '', sort: 'near', sortChosen: false, grade: '', boro: '', cuisine: '', vegan: '', closure: '' };
+  // The Vegan filter starts on "vegan-friendly" the first time Syfer is opened, and after that stays however you leave it.
+  try { var keptVegan = localStorage.getItem('syfer.vegan'); filters.vegan = keptVegan == null ? 'any' : keptVegan; } catch (e) { filters.vegan = 'any'; }
+  function keepVegan() { try { localStorage.setItem('syfer.vegan', filters.vegan); } catch (e) { /* not kept */ } }
   var explore = { all: [], shown: 0, error: '', busy: true, token: 0, order: 'latest', noLoc: false };
 
   function anyFilter() { return filters.grade || filters.boro || filters.cuisine || filters.vegan || filters.closure; }
@@ -164,8 +167,8 @@
     var gradeLabel = filters.grade === 'pending' ? 'Starred grades' : filters.grade === 'none' ? 'Not inspected' : filters.grade ? 'Grade ' + filters.grade : 'Grade';
     var closeLabel = filters.closure === 'now' ? 'Closed now' : filters.closure === 'year' ? 'Closed this year' : 'Closures';
     $('chips').innerHTML = chip('f-sort', sortLabel, filters.sortChosen) + chip('f-grade', gradeLabel, !!filters.grade) +
-      chip('f-boro', filters.boro || 'Borough', !!filters.boro) + chip('f-cuisine', filters.cuisine || 'Cuisine', !!filters.cuisine) +
-      chip('f-vegan', filters.vegan === 'only' ? 'Fully vegan' : filters.vegan === 'options' ? 'Vegan options' : filters.vegan ? 'Vegan-friendly' : 'Vegan', !!filters.vegan) + chip('f-closure', closeLabel, !!filters.closure);
+      chip('f-vegan', filters.vegan === 'only' ? 'Fully vegan' : filters.vegan === 'options' ? 'Vegan options' : filters.vegan ? 'Vegan-friendly' : 'Vegan', !!filters.vegan) + chip('f-cuisine', filters.cuisine || 'Cuisine', !!filters.cuisine) +
+      chip('f-boro', filters.boro || 'Borough', !!filters.boro) + chip('f-closure', closeLabel, !!filters.closure);
   }
 
   function filterSpec() {
@@ -173,7 +176,7 @@
   }
   function exploreTitle() {
     var n = explore.all.length, q = filters.q.trim();
-    var order = { near: ', closest first', worst: ', worst results first', latest: ', latest inspections first', name: ', A to Z', match: '' }[explore.order];
+    var order = { near: ', closest first', best: ', best results first', worst: ', worst results first', latest: ', latest inspections first', name: ', A to Z', match: '' }[explore.order];
     if (/^\d{5}$/.test(q)) return plural(n, 'restaurant', 'restaurants') + ' in ' + q + order;
     if (q) return plural(n, 'result', 'results') + ' for “' + q + '”' + order;
     return plural(n, 'restaurant', 'restaurants') + order;
@@ -1339,11 +1342,12 @@
     'pick': function (el) {
       filters[el.dataset.key] = el.dataset.val;
       if (el.dataset.key === 'sort') filters.sortChosen = true;
+      if (el.dataset.key === 'vegan') keepVegan();
       goBack(); renderChips();
       if (el.dataset.key === 'sort' && el.dataset.val === 'near' && !here.pos) useLocation(); else runExplore();
     },
     'close-sheet': function () { goBack(); },
-    'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; renderChips(); runExplore(); },
+    'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; keepVegan(); renderChips(); runExplore(); },
     'retry-explore': function () { runExplore(); },
     'refresh-near': refreshNear,
     'more-explore': moreExplore,

@@ -394,7 +394,7 @@ a { color: inherit; }
 .listbar .listhead { flex: 1; min-width: 0; }
 #explore-refresh { flex: none; width: 44px; height: 44px; color: var(--muted); }
 #explore-refresh .ic { width: 20px; height: 20px; }
-#explore-refresh.busy .ic { animation: spin 0.9s linear infinite; }
+#explore-refresh.busy .ic { animation: spin 0.9s linear infinite reverse; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Map: choosing a place to ignore ---------- */
