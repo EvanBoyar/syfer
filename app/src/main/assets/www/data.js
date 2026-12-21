@@ -41,8 +41,14 @@
   }
 
   /** Text reduced to capital letters and digits, for forgiving matching: "Joe's" -> "JOES". */
+  /** Upper case, with accents removed: "Taïm" -> "TAIM". */
+  function fold(s) {
+    s = String(s || '').toUpperCase();
+    return s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s;
+  }
+  function squash(s) { return fold(s).replace(/[^A-Z0-9]/g, ''); }
   function norm(s) {
-    return String(s || '').toUpperCase().replace(/['’`]/g, '').replace(/[^A-Z0-9\u00C0-\u00FF]+/g, ' ').trim();
+    return fold(s).replace(/['’`]/g, '').replace(/[^A-Z0-9\u00C0-\u00FF]+/g, ' ').trim();
   }
 
   function isClosure(action) { return /closed by dohmh|re-closed/i.test(action || ''); }
@@ -110,7 +116,7 @@
 
   // ------------------------------------------------------------ restaurants
 
-  function Rest(o) { for (var k in o) this[k] = o[k]; this.key = norm(this.dba); this.akey = norm(this.building + ' ' + this.street); }
+  function Rest(o) { for (var k in o) this[k] = o[k]; this.key = norm(this.dba); this.akey = norm(this.building + ' ' + this.street); this.kkey = norm(this.aka); this.words = null; }
   function lazy(name, make) {
     Object.defineProperty(Rest.prototype, name, {
       configurable: true,
@@ -121,14 +127,14 @@
   lazy('addr', function (r) { return [r.building, titleCase(r.street)].filter(Boolean).join(' '); });
 
   var FIELDS = ['camis', 'dba', 'building', 'street', 'boro', 'zip', 'cuisine', 'lat', 'lng', 'last', 'grade', 'gradeDate',
-    'pscore', 'closed', 'lclosed', 'phone', 'bbl', 'vegan', 'osm', 'lot', 'lscore', 'ldate'];
+    'pscore', 'closed', 'lclosed', 'phone', 'bbl', 'vegan', 'osm', 'lot', 'lscore', 'ldate', 'aka'];
   function plain(r) { var o = {}; FIELDS.forEach(function (f) { o[f] = r[f]; }); return o; }
 
   /** A row of the bundled snapshot -> restaurant. */
   function fromRow(r, b) {
     return new Rest({ camis: r[0], dba: r[1], building: r[2], street: r[3], boro: b.boros[r[4]], zip: r[5], cuisine: b.cuisines[r[6]],
       lat: r[7], lng: r[8], last: r[9], grade: r[10], gradeDate: r[11], pscore: r[12], closed: !!r[13], lclosed: r[14],
-      phone: r[15], bbl: r[16], vegan: r[17], osm: r[18], lot: r[19], lscore: r[20] == null ? null : r[20], ldate: r[21] || '' });
+      phone: r[15], bbl: r[16], vegan: r[17], osm: r[18], lot: r[19], lscore: r[20] == null ? null : r[20], ldate: r[21] || '', aka: r[22] || '' });
   }
 
   function veganByName(o) { return o.cuisine === 'Vegan' || /\bVEGAN\b|PLANT[ -]?BASED/.test(o.dba.toUpperCase()); }
@@ -157,7 +163,7 @@
       lscore: sc.length > 23 && !isNaN(+sc.slice(23)) ? +sc.slice(23) : null, ldate: sc.length > 23 ? sc.slice(0, 10) : ''
     };
     if (prev) {
-      o.vegan = prev.vegan; o.osm = prev.osm;
+      o.vegan = prev.vegan; o.osm = prev.osm; o.aka = prev.aka || '';
       if (prev.lot && prev.bbl === o.bbl) { o.lat = prev.lat; o.lng = prev.lng; o.lot = 1; }
     }
     if (veganByName(o)) o.vegan = 2;
@@ -203,7 +209,7 @@
     if (!meta.recordDate || meta.recordDate < base.recordDate) meta.recordDate = base.recordDate;
     // Nothing to fetch until the city publishes something newer than what's already here.
     if (!meta.deltaFor || meta.deltaFor < base.recordDate) meta.deltaFor = base.recordDate;
-    return idb.get('vegan');
+    return idb.get('vegan2');
   }).then(function (v) {
     veganAt = Date.parse(base.built) || 0;
     if (v && v.map && v.at > veganAt) { veganAt = v.at; applyVegan(v.map); }
@@ -234,10 +240,21 @@
       var m = map[s.camis];
       s.vegan = Math.max(veganByName(s) ? 2 : 0, m ? m[0] : 0);
       s.osm = m ? m[1] : '';
+      s.aka = m && m[2] ? m[2] : ''; s.kkey = norm(s.aka); s.words = null;
     });
   }
 
-  /** Pair each vegan-tagged OpenStreetMap place with the city restaurant at that spot with that name. */
+  /** Loosely the same name: "Tofubox" / "TOFU BOX", "Taïm" / "TAIM", "Bodhi" / "BODAI". */
+  function similarName(a, b) {
+    var A = squash(a), B = squash(b);
+    if (Math.min(A.length, B.length) >= 3 && (A.indexOf(B) >= 0 || B.indexOf(A) >= 0)) return true;
+    var ta = nameTokens(a), tb = nameTokens(b);
+    return ta.some(function (t) { return tb.some(function (u) { return closeWord(t, u); }); });
+  }
+
+  /** Pair each vegan-tagged OpenStreetMap place with the city restaurant it is. The city often files a
+   *  restaurant under a different name than the one on its sign, so a shared phone number, or being the
+   *  only restaurant at the same street number, counts as well as a matching name. */
   function matchVegan(elements) {
     var grid = {}, map = {};
     list.forEach(function (s) {
@@ -248,18 +265,28 @@
     elements.forEach(function (el) {
       var tags = el.tags || {}, lat = el.lat || (el.center && el.center.lat), lng = el.lon || (el.center && el.center.lon);
       if (!lat || !lng || !tags.name) return;
-      var gx = Math.round(lat * 1000), gy = Math.round(lng * 1000), best = null, bestScore = 0;
+      var phone = String(tags.phone || tags['contact:phone'] || '').replace(/\D/g, '').slice(-10);
+      var house = String(tags['addr:housenumber'] || '').replace(/-/g, '');
+      var gx = Math.round(lat * 1000), gy = Math.round(lng * 1000), best = null, bestScore = 0, sameHouse = [];
       for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
         (grid[(gx + dx) + ',' + (gy + dy)] || []).forEach(function (s) {
           var metres = distanceFt({ lat: lat, lng: lng }, s) / 3.28084;
           if (metres > 110) return;
           var sc = nameScore(tags.name, s.dba) - metres / 1000;
+          if (phone.length === 10 && s.phone === phone) sc += 1;
+          if (house && metres <= 70 && s.building.replace(/-/g, '') === house) sameHouse.push(s);
           if (sc > bestScore) { best = s; bestScore = sc; }
         });
       }
+      if (bestScore < 0.6) {
+        var alike = sameHouse.filter(function (s) { return similarName(tags.name, s.dba); });
+        if (alike.length === 1) { best = alike[0]; bestScore = 0.6; }
+      }
       if (best && bestScore >= 0.6) {
         var level = tags['diet:vegan'] === 'only' ? 2 : 1, prev = map[best.camis];
-        map[best.camis] = [prev ? Math.max(prev[0], level) : level, String(tags.cuisine || '').slice(0, 60)];
+        var sa = squash(tags.name), sb = squash(best.dba);
+        var aka = nameScore(tags.name, best.dba) < 1 && sa.indexOf(sb) < 0 && sb.indexOf(sa) < 0 ? String(tags.name).slice(0, 80) : (prev && prev[2]) || '';
+        map[best.camis] = [prev ? Math.max(prev[0], level) : level, String(tags.cuisine || '').slice(0, 60), aka];
       }
     });
     return map;
@@ -283,7 +310,7 @@
       var map = matchVegan(elements);
       applyVegan(map);
       veganAt = Date.now();
-      idb.set('vegan', { at: veganAt, map: map });
+      idb.set('vegan2', { at: veganAt, map: map });
       changed();
       return true;
     })['catch'](function () { return false; }).then(function (ok) { veganBusy = false; return ok; });
@@ -477,7 +504,31 @@
     'Soul Food': /soul_food/, 'Jewish/Kosher': /kosher|jewish/, 'Vegetarian': /vegetarian/
   };
 
-  /** How well a restaurant matches typed words. Lower is better; -1 is no match. */
+  /** True when two words are one typo apart (two for long words): a wrong, missing, extra or swapped letter. */
+  function closeWord(a, b) {
+    var la = a.length, lb = b.length, max = la >= 8 ? 2 : 1;
+    if (la < 4 || lb < 4 || a.charCodeAt(0) !== b.charCodeAt(0) || Math.abs(la - lb) > max) return false;
+    var prev2 = null, prev = [], cur, i, j;
+    for (j = 0; j <= lb; j++) prev[j] = j;
+    for (i = 1; i <= la; i++) {
+      cur = [i];
+      var low = i;
+      for (j = 1; j <= lb; j++) {
+        var cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+        var v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        if (prev2 && i > 1 && j > 1 && a.charCodeAt(i - 1) === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === b.charCodeAt(j - 1)) v = Math.min(v, prev2[j - 2] + 1);
+        cur[j] = v;
+        if (v < low) low = v;
+      }
+      if (low > max) return false;
+      prev2 = prev; prev = cur;
+    }
+    return prev[lb] <= max;
+  }
+
+  /** How well a restaurant matches typed words. Lower is better; -1 is no match.
+   *  0-3 the name itself · 3.5 the name it also goes by · 4 allowing for a possessive or plural s ·
+   *  5 words found in the address · 6+ allowing for a typo. */
   function relevance(s, toks, q) {
     var k = s.key;
     if (k === q) return 0;
@@ -488,9 +539,18 @@
       if (padded.indexOf(' ' + toks[i]) < 0) wordStart = false;
     }
     if (inName) return wordStart ? 2 : 3;
-    var both = k + ' ' + s.akey;
-    for (var j = 0; j < toks.length; j++) if (both.indexOf(toks[j]) < 0) return -1;
-    return 5;
+    var names = s.kkey ? k + ' ' + s.kkey : k, pad = ' ' + names, worst = s.kkey ? 3.5 : 4, typos = 0;
+    for (var j = 0; j < toks.length; j++) {
+      var t = toks[j];
+      if (names.indexOf(t) >= 0) continue;                                          // in the name or the other name
+      if (t.length > 3 && t.charAt(t.length - 1) === 'S' && pad.indexOf(' ' + t.slice(0, -1)) >= 0) { worst = Math.max(worst, 4); continue; }
+      if (s.akey.indexOf(t) >= 0) { worst = Math.max(worst, 5); continue; }       // in the address
+      var words = s.words || (s.words = names.split(' ')), hit = false;
+      for (var w = 0; w < words.length && !hit; w++) hit = closeWord(t, words[w]);
+      if (!hit) return -1;
+      typos++;
+    }
+    return typos ? 6 + typos / 10 : worst;
   }
 
   /**
@@ -503,7 +563,7 @@
     var q = zip ? '' : norm(raw), toks = q ? q.split(' ') : [];
     var yearAgo = new Date(Date.now() - 365 * DAY).toISOString().slice(0, 10);
     var osmRe = f.vegan && f.cuisine ? OSM_CUISINE[f.cuisine] : null;
-    var out = [];
+    var out = [], sure = 0;
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
       if (zip && s.zip !== zip) continue;
@@ -526,9 +586,12 @@
       if (toks.length) {
         s.rel = relevance(s, toks, q);
         if (s.rel < 0) continue;
+        if (s.rel < 6) sure++;
       }
       out.push(s);
     }
+    // Typo matches are there to rescue a search that found little; they don't pad one that found plenty.
+    if (sure >= 8) out = out.filter(function (s) { return s.rel < 6; });
     var byLatest = function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : a.camis < b.camis ? -1 : 1; };
     var tie = f.near ? function (a, b) { return a.dist - b.dist; } : byLatest;
     if (f.sort === 'near' && f.near) out.sort(function (a, b) { return a.dist - b.dist; });

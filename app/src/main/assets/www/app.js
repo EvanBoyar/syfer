@@ -126,6 +126,7 @@
       '<span class="row-main"><span class="row-name">' + esc(s.name) + '</span>' +
       '<span class="row-addr">' + esc(where) + '</span>' +
       '<span class="row-meta">' + esc(meta) + '</span>' +
+      (s.aka && filters.q && s.rel >= 3.5 ? '<span class="row-meta">Also known as ' + esc(s.aka) + '</span>' : '') +
       (showVegan && s.vegan ? '<span class="tag">' + (s.vegan === 2 ? 'Fully vegan' : 'Vegan options') + '</span>' : '') +
       closureFlag(s, k) + '</span>' +
       (dist ? '<span class="row-dist">' + esc(dist) + '</span>' : '<span></span>') + '</button>';
@@ -197,6 +198,7 @@
   }
   function exploreTitle() {
     var n = explore.all.length, q = filters.q.trim();
+    if (explore.pinned) return plural(n, 'restaurant', 'restaurants') + ' at ' + q;
     var order = { near: ', closest first', best: ', best results first', worst: ', worst results first', latest: ', latest inspections first', name: ', A to Z', match: '' }[explore.order];
     if (/^\d{5}$/.test(q)) return plural(n, 'restaurant', 'restaurants') + ' in ' + q + order;
     if (q) return plural(n, 'result', 'results') + ' for “' + q + '”' + order;
@@ -207,6 +209,11 @@
   function runExplore(keepScroll) {
     var token = ++explore.token;
     explore.error = '';
+    if (explore.pinned) {   // a shared address with several restaurants: show exactly those
+      explore.all = explore.pinned; explore.busy = false; explore.noLoc = false; explore.order = 'match';
+      explore.shown = PAGE; renderChips(); renderExplore();
+      return;
+    }
     var first = explore.busy;
     quietPosition().then(function (pos) {
       if (token !== explore.token) return;
@@ -380,7 +387,7 @@
     });
     // The page's own standing, computed from these rows, so it can be newer than the list.
     var now = {
-      camis: s.camis, name: s.name, addr: s.addr, boro: s.boro, zip: s.zip, cuisine: s.cuisine, phone: s.phone, vegan: s.vegan,
+      camis: s.camis, name: s.name, addr: s.addr, boro: s.boro, zip: s.zip, cuisine: s.cuisine, phone: s.phone, vegan: s.vegan, aka: s.aka,
       last: list[0] ? list[0].date : '', grade: graded ? graded.grade : '', gradeDate: graded ? graded.date : '',
       pscore: graded ? graded.score : null, lclosed: lastClosure ? lastClosure.date : '',
       lscore: scored ? scored.score : null, ldate: scored ? scored.date : '', lat: s.lat, lng: s.lng,
@@ -478,6 +485,7 @@
   }
   function heroHTML(s) {
     return '<div class="hero">' + placard(s, true) + '<div><h2>' + esc(s.name) + '</h2>' +
+      (s.aka ? '<p class="sub" style="margin-top:2px">Also known as ' + esc(s.aka) + '</p>' : '') +
       '<p class="sub">' + esc([s.addr, [s.boro, s.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')) + '</p>' +
       (s.cuisine || s.vegan ? '<p class="sub" style="margin-top:2px">' + esc([s.cuisine, s.vegan === 2 ? 'fully vegan' : s.vegan === 1 ? 'vegan options' : ''].filter(Boolean).join(', ')) + '</p>' : '') + '</div></div>';
   }
@@ -945,7 +953,7 @@
     var text = String((payload && payload.text) || ''), subject = String((payload && payload.subject) || '').trim();
     var urls = text.match(/https?:\/\/[^\s]+/g) || [];
     var body = text.replace(/https?:\/\/[^\s]+/g, ' ');
-    var info = { name: '', phone: '', zip: '', building: '', lat: null, lng: null, link: '' };
+    var info = { name: '', phone: '', zip: '', building: '', street: '', lat: null, lng: null, link: '', atAddress: null };
     var ph = /(?:\+?1[\s.-]?)?\(?(\d{3})\)?[\s.-]?(\d{3})[\s.-]?(\d{4})(?!\d)/.exec(body);
     if (ph) { info.phone = ph[1] + ph[2] + ph[3]; body = body.replace(ph[0], ' '); }
     var zip = /\bNY,?\s+(\d{5})\b/i.exec(body) || /\b(1[01]\d{3})\b(?!\s*(st|nd|rd|th|ave|street)\b)/i.exec(body);
@@ -956,6 +964,7 @@
       if (m && /,|\b(st|street|ave|avenue|blvd|rd|road|pl|place|broadway|way|pkwy|dr)\b/i.test(l) && !info.building) info.building = m[1];
     });
     var nameLine = lines.filter(function (l) { return !/^\d+(?:-\d+)?\s+\S+.*(,|\bNY\b)/i.test(l); })[0] || '';
+    lines.forEach(function (l) { var a = /^(\d+(?:-\d+)?[A-Za-z]?)\s+([^,]+)/.exec(l); if (a && info.building === a[1].replace(/[A-Za-z]$/, '') && !info.street) info.street = a[2]; });
     info.name = (subject || nameLine).replace(/^(check out|here'?s|look at)\s+/i, '').replace(/\s+on google maps$/i, '').trim();
     urls.forEach(function (u) {
       if (/google\.[a-z.]+\/maps|maps\.google\.|goo\.gl|g\.co\//i.test(u) && !info.link) info.link = u.replace(/[).,]+$/, '');
@@ -963,12 +972,42 @@
     if (info.link) readMapsURL(info.link, info);
     return info;
   }
-  /** A full Google Maps place link carries the name and exact coordinates. */
+  /** A Google Maps place link names the place and usually its street address ("Name, 788 Nostrand Ave,
+   *  Brooklyn, NY 11216"); some also carry exact coordinates. */
   function readMapsURL(u, info) {
     var m = /\/maps\/place\/([^/@?]+)/.exec(u);
-    if (m && !info.name) { try { info.name = decodeURIComponent(m[1].replace(/\+/g, ' ')).split(',')[0].trim(); } catch (e) { /* odd encoding */ } }
+    if (m) {
+      var parts = [];
+      try { parts = decodeURIComponent(m[1].replace(/\+/g, ' ')).split(',').map(function (p) { return p.trim(); }); } catch (e) { /* odd encoding */ }
+      if (parts.length && !info.name && !/^\d/.test(parts[0])) info.name = parts[0];
+      parts.forEach(function (p) {
+        var a = /^(\d+(?:-\d+)?[A-Za-z]?)\s+(\S.*)$/.exec(p);
+        if (a && !info.street) { info.building = a[1]; info.street = a[2]; }
+        var z = /\bNY\s+(\d{5})\b/i.exec(p);
+        if (z) info.zip = z[1];
+      });
+    }
     var c = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(u) || /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(u) || /[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/.exec(u);
     if (c) { info.lat = +c[1]; info.lng = +c[2]; }
+  }
+  /** "E 9th St", "EAST 9 STREET" and "East Ninth Street" all become "EAST 9 STREET". */
+  var STREET_WORDS = { E: 'EAST', W: 'WEST', N: 'NORTH', S: 'SOUTH', ST: 'STREET', AVE: 'AVENUE', AV: 'AVENUE', BLVD: 'BOULEVARD', PL: 'PLACE', RD: 'ROAD', DR: 'DRIVE',
+    PKWY: 'PARKWAY', HWY: 'HIGHWAY', TPKE: 'TURNPIKE', EXPY: 'EXPRESSWAY', LN: 'LANE', CT: 'COURT', TER: 'TERRACE', SQ: 'SQUARE', FT: 'FORT', MT: 'MOUNT',
+    FIRST: '1', SECOND: '2', THIRD: '3', FOURTH: '4', FIFTH: '5', SIXTH: '6', SEVENTH: '7', EIGHTH: '8', NINTH: '9', TENTH: '10', ELEVENTH: '11', TWELFTH: '12' };
+  function streetKey(street) {
+    var w = D.norm(street).split(' ');
+    return w.map(function (t, i) {
+      if (t === 'ST' && i < w.length - 1) return 'SAINT';            // "St Johns Pl": a leading St is Saint
+      return STREET_WORDS[t] || t.replace(/^(\d+)(ST|ND|RD|TH)$/, '$1');
+    }).join(' ').replace(/^AVENUE OF THE AMERICAS$/, '6 AVENUE');
+  }
+  /** Every restaurant the city lists at the shared street address. */
+  function atAddress(info) {
+    if (!info.building || !info.street) return [];
+    var house = info.building.replace(/-/g, '').toUpperCase(), key = streetKey(info.street);
+    return D.all().filter(function (r) {
+      return r.building.replace(/-/g, '').toUpperCase() === house && (!info.zip || !r.zip || r.zip === info.zip) && streetKey(r.street) === key;
+    });
   }
 
   var resolving = {};
@@ -1008,6 +1047,15 @@
         var near = clearWinner(rankMatches(D.search({ near: { lat: info.lat, lng: info.lng, r: 400 } }), info), 0.6);
         if (near) return near;
       }
+      // The street address in the link is the most dependable clue: names often differ from the city's.
+      var here = atAddress(info);
+      if (here.length === 1) return here[0];
+      if (here.length > 1) {
+        var pick = info.name ? clearWinner(rankMatches(here, { name: info.name }), 0.3) : null;
+        if (pick) return pick;
+        info.atAddress = here;
+        return null;
+      }
       if (!info.name) return null;
       var byName = D.search({ q: info.zip ? info.name : info.name }).filter(function (s) { return !info.zip || s.zip === info.zip; });
       if (byName.length === 1) return byName[0];
@@ -1029,7 +1077,9 @@
     D.ready.then(function () { return findShared(info); }).then(function (hit) {
       if (token !== share.token) return;
       // Leave the search screen showing the name, so Back lands somewhere useful.
-      var name = info.name || (hit ? hit.name : '');
+      // Several restaurants at that address and no clear match: list them all.
+      var name = !hit && info.atAddress ? info.atAddress[0].addr : info.name || (hit ? hit.name : '');
+      explore.pinned = !hit && info.atAddress ? info.atAddress : null;
       $('q').value = name; $('q-clear').hidden = !name;
       filters.q = name; filters.sort = 'near'; filters.sortChosen = false;
       filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = '';
@@ -1349,7 +1399,7 @@
 
   var ACTIONS = {
     'info': infoSheet,
-    'clear-q': function () { $('q').value = ''; onQuery(true); $('q').focus(); },
+    'clear-q': function () { explore.pinned = null; $('q').value = ''; onQuery(true); $('q').focus(); },
     'f-sort': function () { optionSheet('Sort', 'sort', '', SORTS); },
     'use-location': useLocation,
     'show-on-map': showOnMap,
@@ -1362,6 +1412,7 @@
     'f-vegan': function () { optionSheet('Vegan', 'vegan', 'Don’t filter', VEGAN); },
     'pick': function (el) {
       filters[el.dataset.key] = el.dataset.val;
+      explore.pinned = null;
       if (el.dataset.key === 'sort') filters.sortChosen = true;
       keepFilters();
       goBack(); renderChips();
@@ -1443,6 +1494,7 @@
     clearTimeout(qTimer);
     qTimer = setTimeout(function () {
       if (v.trim() === filters.q.trim()) return;
+      explore.pinned = null;
       filters.q = v;
       runExplore();
     }, now ? 0 : 120);
@@ -1473,7 +1525,7 @@
 
   // Exposed for tests only.
   window.__syferTest = {
-    update: function () { return update; }, setVersion: function (v) { APP_VERSION = v; }, checkUpdate: checkUpdate, alerts: function () { return alerts; }, focusOnMap: focusOnMap, parseShare: parseShare, nameScore: nameScore, handleShare: handleShare, buildDetail: buildDetail, fmtDist: fmtDist,
+    update: function () { return update; }, setVersion: function (v) { APP_VERSION = v; }, checkUpdate: checkUpdate, alerts: function () { return alerts; }, focusOnMap: focusOnMap, parseShare: parseShare, readMapsURL: readMapsURL, atAddress: atAddress, streetKey: streetKey, findShared: findShared, nameScore: nameScore, handleShare: handleShare, buildDetail: buildDetail, fmtDist: fmtDist,
     map: function () { return map; }, ms: ms, orient: onOrientation };
 
   // ------------------------------------------------------------------- boot

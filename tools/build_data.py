@@ -14,6 +14,7 @@ Run from the project root:   python3 tools/build_data.py
 Only the Python standard library is needed. The app also updates itself from the
 city's live data, so this snapshot is the starting point, not the only source.
 """
+import unicodedata
 import csv, io, json, math, os, re, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -63,6 +64,26 @@ def tokens(s):
     s = re.sub(r"['’`]", '', (s or '').upper())
     s = re.sub(r'([A-Z])(\d)', r'\1 \2', s)
     return [t for t in re.sub(r'[^A-Z0-9\u00C0-\u00FF]+', ' ', s).split() if t not in STOP]
+def squash(s):
+    s = unicodedata.normalize('NFD', (s or '').upper())
+    return re.sub(r'[^A-Z0-9]', '', ''.join(ch for ch in s if not unicodedata.combining(ch)))
+
+def close_word(a, b):
+    """One typo apart: a wrong, missing or extra letter."""
+    if len(a) < 4 or len(b) < 4 or a[0] != b[0] or abs(len(a) - len(b)) > 1: return False
+    if len(a) > len(b): a, b = b, a
+    for i in range(len(b)):
+        if len(a) == len(b):
+            if a[:i] + a[i + 1:] == b[:i] + b[i + 1:]: return True
+        elif a == b[:i] + b[i + 1:]: return True
+    return False
+
+def similar(a, b):
+    """Loosely the same name: 'Tofubox' / 'TOFU BOX', 'Taïm' / 'TAIM', 'Bodhi' / 'BODAI'."""
+    A, B = squash(a), squash(b)
+    if min(len(A), len(B)) >= 3 and (A in B or B in A): return True
+    return any(close_word(t, u) for t in tokens(a) for u in tokens(b))
+
 def name_score(a, b):
     A, B = tokens(a), tokens(b)
     if not A or not B: return 0.0
@@ -124,7 +145,7 @@ def main():
             'boro': boro, 'zip': first['zipcode'] or '', 'cuisine': first['cuisine_description'] or '', 'lat': lat, 'lng': lng, 'slat': lat, 'slng': lng,
             'last': last, 'grade': graded['grade'] if graded else '', 'gdate': graded['date'] if graded else '',
             'pscore': graded['score'] if graded else None, 'closed': closed_now, 'lclosed': last_closed,
-            'phone': re.sub(r'\D', '', first['phone'] or '')[-10:], 'bbl': bbl, 'vegan': 0, 'osm': '', 'lot': 0,
+            'phone': re.sub(r'\D', '', first['phone'] or '')[-10:], 'bbl': bbl, 'vegan': 0, 'osm': '', 'aka': '', 'lot': 0,
             'lscore': scored['score'] if scored else None, 'ldate': scored['date'] if scored else ''})
         if lst:
             shards[int(camis) % SHARDS][camis] = [[i['date'], idx(types, i['type']), i['score'], i['grade'], idx(actions, i['action']), i['viol']] for i in lst]
@@ -188,8 +209,9 @@ def main():
         # Every OpenStreetMap server failed: keep the vegan tags from the previous snapshot.
         try:
             old = json.load(open(os.path.join(OUT, 'restaurants.json'), encoding='utf-8'))
-            c = old['cols']; prev = {row[c.index('camis')]: (row[c.index('vegan')], row[c.index('osm')]) for row in old['rows']}
-            for r in restaurants: r['vegan'], r['osm'] = prev.get(r['camis'], (0, ''))
+            c = old['cols']; aka_at = c.index('aka') if 'aka' in c else None
+            prev = {row[c.index('camis')]: (row[c.index('vegan')], row[c.index('osm')], row[aka_at] if aka_at is not None else '') for row in old['rows']}
+            for r in restaurants: r['vegan'], r['osm'], r['aka'] = prev.get(r['camis'], (0, '', ''))
             print('  kept vegan tags from the previous snapshot', flush=True)
         except (OSError, ValueError, KeyError):
             print('  no previous snapshot to fall back on; vegan tags will be thin', flush=True)
@@ -203,7 +225,9 @@ def main():
         lat = el.get('lat') or (el.get('center') or {}).get('lat'); lng = el.get('lon') or (el.get('center') or {}).get('lon')
         name = tags.get('name')
         if not (lat and lng and name): continue
-        best, best_score = None, 0.0
+        best, best_score, same_house = None, 0.0, []
+        phone = re.sub(r'\D', '', tags.get('phone') or tags.get('contact:phone') or '')[-10:]
+        house = (tags.get('addr:housenumber') or '').replace('-', '')
         gx, gy = round(lat * 1000), round(lng * 1000)
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
@@ -211,10 +235,17 @@ def main():
                     dist = min(metres(lat, lng, r['slat'], r['slng']), metres(lat, lng, r['lat'], r['lng']))
                     if dist > 90: continue
                     sc = name_score(name, r['dba']) - dist / 1000
+                    if len(phone) == 10 and r['phone'] == phone: sc += 1
+                    if house and dist <= 70 and r['building'].replace('-', '') == house: same_house.append(r)
                     if sc > best_score: best, best_score = r, sc
+        # The city often files a restaurant under a slightly different name: same street number and a similar name counts too.
+        if best_score < 0.6:
+            alike = [r for r in same_house if similar(name, r['dba'])]
+            if len(alike) == 1: best, best_score = alike[0], 0.6
         if best and best_score >= 0.6:
             best['vegan'] = max(best['vegan'], 2 if tags.get('diet:vegan') == 'only' else 1)
             best['osm'] = tags.get('cuisine', '')[:60]
+            if name_score(name, best['dba']) < 1 and squash(name) not in squash(best['dba']) and squash(best['dba']) not in squash(name): best['aka'] = name[:80]
             matched += 1
     for r in restaurants:
         if r['cuisine'] == 'Vegan' or re.search(r'\bVEGAN\b|PLANT[ -]?BASED', r['dba'].upper()): r['vegan'] = 2
@@ -261,11 +292,11 @@ def main():
             json.dump(obj, f, ensure_ascii=False, separators=(',', ':'))
     rows = [[r['camis'], r['dba'], r['building'], r['street'], idx(boros, r['boro']), r['zip'], idx(cuisines, r['cuisine']),
              round(r['lat'], 5), round(r['lng'], 5), r['last'], r['grade'], r['gdate'], r['pscore'], r['closed'], r['lclosed'],
-             r['phone'], r['bbl'], r['vegan'], r['osm'], r['lot'], r['lscore'], r['ldate']] for r in restaurants]
+             r['phone'], r['bbl'], r['vegan'], r['osm'], r['lot'], r['lscore'], r['ldate'], r['aka']] for r in restaurants]
     dump('restaurants.json', {
         'built': time.strftime('%Y-%m-%d'), 'recordDate': record_date, 'shards': SHARDS,
         'cols': ['camis', 'dba', 'building', 'street', 'boro', 'zip', 'cuisine', 'lat', 'lng', 'last', 'grade', 'gdate', 'pscore',
-                 'closed', 'lclosed', 'phone', 'bbl', 'vegan', 'osm', 'lot', 'lscore', 'ldate'],
+                 'closed', 'lclosed', 'phone', 'bbl', 'vegan', 'osm', 'lot', 'lscore', 'ldate', 'aka'],
         'boros': list(boros), 'cuisines': list(cuisines), 'rows': rows})
     if transit: dump('transit.json', transit)
     dump('dict.json', {'texts': list(texts), 'types': list(types), 'actions': list(actions)})
