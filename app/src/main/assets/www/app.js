@@ -151,9 +151,6 @@
 
   // sort starts as "closest to me"; until you pick one yourself, typing a name ranks by best match instead.
   var filters = { q: '', sort: 'near', sortChosen: false, grade: '', boro: '', cuisine: '', vegan: '', closure: '' };
-  // The Vegan filter starts on "vegan-friendly" the first time Syfer is opened, and after that stays however you leave it.
-  try { var keptVegan = localStorage.getItem('syfer.vegan'); filters.vegan = keptVegan == null ? 'any' : keptVegan; } catch (e) { filters.vegan = 'any'; }
-  function keepVegan() { try { localStorage.setItem('syfer.vegan', filters.vegan); } catch (e) { /* not kept */ } }
   var explore = { all: [], shown: 0, error: '', busy: true, token: 0, order: 'latest', noLoc: false };
 
   function anyFilter() { return filters.grade || filters.boro || filters.cuisine || filters.vegan || filters.closure; }
@@ -169,7 +166,16 @@
     $('chips').innerHTML = chip('f-sort', sortLabel, filters.sortChosen) + chip('f-grade', gradeLabel, !!filters.grade) +
       chip('f-vegan', filters.vegan === 'only' ? 'Fully vegan' : filters.vegan === 'options' ? 'Vegan options' : filters.vegan ? 'Vegan-friendly' : 'Vegan', !!filters.vegan) + chip('f-cuisine', filters.cuisine || 'Cuisine', !!filters.cuisine) +
       chip('f-boro', filters.boro || 'Borough', !!filters.boro) + chip('f-closure', closeLabel, !!filters.closure);
+    chipHint();
   }
+  /** Fade the edge of the filter row, and show an arrow, whenever more filters sit off-screen. */
+  function chipHint() {
+    var el = $('chips'), room = el.scrollWidth - el.clientWidth;
+    $('chipwrap').classList.toggle('more-r', room - el.scrollLeft > 6);
+    $('chipwrap').classList.toggle('more-l', el.scrollLeft > 6);
+  }
+  $('chips').addEventListener('scroll', chipHint, { passive: true });
+  window.addEventListener('resize', chipHint);
 
   function filterSpec() {
     return { q: filters.q, grade: filters.grade, boro: filters.boro, cuisine: filters.cuisine, vegan: filters.vegan, closure: filters.closure };
@@ -1342,13 +1348,13 @@
     'pick': function (el) {
       filters[el.dataset.key] = el.dataset.val;
       if (el.dataset.key === 'sort') filters.sortChosen = true;
-      if (el.dataset.key === 'vegan') keepVegan();
       goBack(); renderChips();
       if (el.dataset.key === 'sort' && el.dataset.val === 'near' && !here.pos) useLocation(); else runExplore();
     },
     'close-sheet': function () { goBack(); },
-    'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; keepVegan(); renderChips(); runExplore(); },
+    'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; renderChips(); runExplore(); },
     'retry-explore': function () { runExplore(); },
+    'chips-more': function () { var el = $('chips'); el.scrollBy({ left: el.clientWidth * 0.7, behavior: 'smooth' }); },
     'refresh-near': refreshNear,
     'more-explore': moreExplore,
     'go-explore': function () { setTab('explore'); },
