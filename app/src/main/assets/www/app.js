@@ -1003,17 +1003,7 @@
     var c = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(u) || /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(u) || /[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/.exec(u);
     if (c) { info.lat = +c[1]; info.lng = +c[2]; }
   }
-  /** "E 9th St", "EAST 9 STREET" and "East Ninth Street" all become "EAST 9 STREET". */
-  var STREET_WORDS = { E: 'EAST', W: 'WEST', N: 'NORTH', S: 'SOUTH', ST: 'STREET', AVE: 'AVENUE', AV: 'AVENUE', BLVD: 'BOULEVARD', PL: 'PLACE', RD: 'ROAD', DR: 'DRIVE',
-    PKWY: 'PARKWAY', HWY: 'HIGHWAY', TPKE: 'TURNPIKE', EXPY: 'EXPRESSWAY', LN: 'LANE', CT: 'COURT', TER: 'TERRACE', SQ: 'SQUARE', FT: 'FORT', MT: 'MOUNT',
-    FIRST: '1', SECOND: '2', THIRD: '3', FOURTH: '4', FIFTH: '5', SIXTH: '6', SEVENTH: '7', EIGHTH: '8', NINTH: '9', TENTH: '10', ELEVENTH: '11', TWELFTH: '12' };
-  function streetKey(street) {
-    var w = D.norm(street).split(' ');
-    return w.map(function (t, i) {
-      if (t === 'ST' && i < w.length - 1) return 'SAINT';            // "St Johns Pl": a leading St is Saint
-      return STREET_WORDS[t] || t.replace(/^(\d+)(ST|ND|RD|TH)$/, '$1');
-    }).join(' ').replace(/^AVENUE OF THE AMERICAS$/, '6 AVENUE');
-  }
+  var streetKey = D.streetKey;
   /** Every restaurant the city lists at the shared street address. */
   function atAddress(info) {
     if (!info.building || !info.street) return [];
@@ -1577,7 +1567,7 @@
     runExplore();
     window.__syferShare();
     window.__syferOpen();
-    D.sync();
+    D.sync().then(D.placeNew, D.placeNew);
     D.refreshVegan();
     pushAlertData();
     pushSaved();
@@ -1595,7 +1585,7 @@
   });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
-    D.sync();
+    D.sync().then(D.placeNew, D.placeNew);
     // Back in the app after a while: you may have moved, so re-sort by where you are now.
     if (!explore.busy && explore.order === 'near' && Date.now() - here.at > 120000) runExplore(true);
   });

@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setSupportZoom(false);
-        s.setUserAgentString(s.getUserAgentString() + " Syfer/2.15"); // identify the app to the map tile server
+        s.setUserAgentString(s.getUserAgentString() + " Syfer/2.16"); // identify the app to the map tile server
         s.setTextZoom(Math.round(getResources().getConfiguration().fontScale * 100)); // respect system font size
 
         web.addJavascriptInterface(new Bridge(), "SyferNative");
@@ -198,7 +198,7 @@ public class MainActivity extends Activity {
                     c.setInstanceFollowRedirects(false);
                     c.setConnectTimeout(6000);
                     c.setReadTimeout(6000);
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Syfer/2.15");
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Syfer/2.16");
                     int code = c.getResponseCode();
                     String location = c.getHeaderField("Location");
                     if (code >= 400) return new String[] {current, "status " + code};

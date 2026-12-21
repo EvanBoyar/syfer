@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 OUT = os.path.join(os.path.dirname(__file__), '..', 'app', 'src', 'main', 'assets', 'www', 'data')
 CITY = 'https://data.cityofnewyork.us/resource/'
-INSPECTIONS, TAX_LOTS = '43nn-pn8j', '64uk-42ks'
+INSPECTIONS, TAX_LOTS, ADDRESS_POINTS = '43nn-pn8j', '64uk-42ks', 'uf93-f8nk'
 STATE = 'https://data.ny.gov/resource/'
 SUBWAY_LINES, SUBWAY_STATIONS = 's692-irgq', '39hk-dx4f'  # published by the MTA
 GEOSEARCH = 'https://geosearch.planninglabs.nyc/v2/search'
@@ -90,6 +90,38 @@ def name_score(a, b):
     if not A or not B: return 0.0
     small, big = (A, B) if len(A) <= len(B) else (B, A)
     return sum(1 for t in small if t in big) / len(small)
+STREET_WORDS = {'E': 'EAST', 'W': 'WEST', 'N': 'NORTH', 'S': 'SOUTH', 'ST': 'STREET', 'AVE': 'AVENUE', 'AV': 'AVENUE', 'BLVD': 'BOULEVARD', 'PL': 'PLACE',
+                'RD': 'ROAD', 'DR': 'DRIVE', 'PKWY': 'PARKWAY', 'HWY': 'HIGHWAY', 'TPKE': 'TURNPIKE', 'EXPY': 'EXPRESSWAY', 'LN': 'LANE', 'CT': 'COURT',
+                'TER': 'TERRACE', 'SQ': 'SQUARE', 'FT': 'FORT', 'MT': 'MOUNT', 'PLZ': 'PLAZA', 'CIR': 'CIRCLE', 'BRG': 'BRIDGE', 'HTS': 'HEIGHTS',
+                'FIRST': '1', 'SECOND': '2', 'THIRD': '3', 'FOURTH': '4', 'FIFTH': '5', 'SIXTH': '6', 'SEVENTH': '7', 'EIGHTH': '8', 'NINTH': '9', 'TENTH': '10'}
+def street_key(street):
+    """'E 9th St', 'EAST 9 STREET' and 'East Ninth Street' all become 'EAST 9 STREET'."""
+    w = re.sub(r'[^A-Z0-9]+', ' ', re.sub(r"['’`]", '', (street or '').upper())).split()
+    out = []
+    for i, x in enumerate(w):
+        if x == 'ST' and i < len(w) - 1: out.append('SAINT')
+        else: out.append(STREET_WORDS.get(x) or re.sub(r'^(\d+)(ST|ND|RD|TH)$', r'\1', x))
+    return ' '.join(out)
+def house_key(number): return re.sub(r'[^A-Z0-9]', '', (number or '').upper())
+BORO_CODE = {'Manhattan': '1', 'Bronx': '2', 'Brooklyn': '3', 'Queens': '4', 'Staten Island': '5'}
+
+def download_address_points():
+    """Every street address in the city with the point the city maps it to: {(boro, street, house): (lat, lng)}."""
+    total = int(json.loads(soql(ADDRESS_POINTS, select='count(*) as n'))[0]['n'])
+    def page(offset):
+        text = soql(ADDRESS_POINTS, 'csv', select='boroughcode,house_number,house_number_suffix,full_street_name,the_geom',
+                    order='objectid', limit=50000, offset=offset).decode('utf-8')
+        return list(csv.DictReader(io.StringIO(text)))
+    points = {}
+    with ThreadPoolExecutor(6) as pool:
+        for rows in pool.map(page, range(0, total, 50000)):
+            for row in rows:
+                m = re.match(r'POINT \((-?[\d.]+) (-?[\d.]+)\)', row['the_geom'] or '')
+                if not m: continue
+                key = (row['boroughcode'], street_key(row['full_street_name']), house_key(row['house_number'] + (row['house_number_suffix'] or '')))
+                points.setdefault(key, (round(float(m.group(2)), 6), round(float(m.group(1)), 6)))
+    return points
+
 def metres(lat1, lng1, lat2, lng2):
     x = math.radians(lng2 - lng1) * math.cos(math.radians((lat1 + lat2) / 2))
     return 6371000 * math.hypot(x, math.radians(lat2 - lat1))
@@ -207,6 +239,25 @@ def main():
                 r['lat'], r['lng'] = round(centre[0] + y / 110540, 6), round(centre[1] + x / (111320 * k), 6)
                 spread += 1
     print('  %d restaurants on shared lots moved to their own storefront' % spread, flush=True)
+
+    # --------------------------------------------------------- address points
+    # Best of all is the city's own point for the exact street address, which sits at the building's
+    # front, where the map draws the house number. Lot centres and storefront guesses are the fallback.
+    print('Downloading the city\'s address points…', flush=True)
+    try:
+        points = download_address_points()
+    except Exception as e:
+        points = {}
+        print('  unavailable (%s); keeping lot-based positions' % e, flush=True)
+    exact = 0
+    for r in restaurants:
+        code, house = BORO_CODE.get(r['boro']), house_key(r['building'])
+        if not code or not house: continue
+        at = points.get((code, street_key(r['street']), house)) or points.get((code, street_key(r['street']), re.sub(r'[A-Z]+$', '', house)))
+        # Trust it only when it agrees roughly with where the city's inspection data puts the restaurant.
+        if at and (not r.get('door') or metres(r['door'][0], r['door'][1], at[0], at[1]) < 250):
+            r['lat'], r['lng'], r['lot'] = at[0], at[1], 1; exact += 1
+    print('  %d address points; %d of %d restaurants placed at their exact address' % (len(points), exact, len(restaurants)), flush=True)
 
     # ------------------------------------------- addresses the city left blank
     # Some records have a street address but no coordinates. NYC's own geocoder fills most of them.

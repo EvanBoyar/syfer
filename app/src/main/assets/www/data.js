@@ -213,6 +213,13 @@
   }).then(function (v) {
     veganAt = Date.parse(base.built) || 0;
     if (v && v.map && v.at > veganAt) { veganAt = v.at; applyVegan(v.map); }
+    return idb.get('doors');
+  }).then(function (saved) {
+    if (saved && saved.map) {
+      doors = saved.map; applyDoors();
+      // Addresses the city had no point for are left alone for a month, then tried again.
+      if (Date.now() - saved.triedAt < 30 * 864e5) { doorTried = saved.tried || {}; doorTriedAt = saved.triedAt; }
+    }
   });
 
   // ------------------------------------------- vegan tags from OpenStreetMap
@@ -250,6 +257,73 @@
     if (Math.min(A.length, B.length) >= 3 && (A.indexOf(B) >= 0 || B.indexOf(A) >= 0)) return true;
     var ta = nameTokens(a), tb = nameTokens(b);
     return ta.some(function (t) { return tb.some(function (u) { return closeWord(t, u); }); });
+  }
+
+  // ---------------------------------------------------- exact street addresses
+  // The bundled snapshot already has each restaurant at the city's point for its street address.
+  // Restaurants that appear later arrive with only a point out in the street, so they are looked
+  // up in the same city dataset (Address Points) as they turn up, and the answers are kept.
+
+  var STREET_WORDS = { E: 'EAST', W: 'WEST', N: 'NORTH', S: 'SOUTH', ST: 'STREET', AVE: 'AVENUE', AV: 'AVENUE', BLVD: 'BOULEVARD', PL: 'PLACE', RD: 'ROAD', DR: 'DRIVE',
+    PKWY: 'PARKWAY', HWY: 'HIGHWAY', TPKE: 'TURNPIKE', EXPY: 'EXPRESSWAY', LN: 'LANE', CT: 'COURT', TER: 'TERRACE', SQ: 'SQUARE', FT: 'FORT', MT: 'MOUNT', PLZ: 'PLAZA',
+    FIRST: '1', SECOND: '2', THIRD: '3', FOURTH: '4', FIFTH: '5', SIXTH: '6', SEVENTH: '7', EIGHTH: '8', NINTH: '9', TENTH: '10', ELEVENTH: '11', TWELFTH: '12' };
+  /** "E 9th St", "EAST 9 STREET" and "East Ninth Street" all become "EAST 9 STREET". */
+  function streetKey(street) {
+    var w = norm(street).split(' ');
+    return w.map(function (t, i) {
+      if (t === 'ST' && i < w.length - 1) return 'SAINT';            // "St Johns Pl": a leading St is Saint
+      return STREET_WORDS[t] || t.replace(/^(\d+)(ST|ND|RD|TH)$/, '$1');
+    }).join(' ').replace(/^AVENUE OF THE AMERICAS$/, '6 AVENUE');
+  }
+  function houseKey(n) { return String(n || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+  var ADDRESS_POINTS = 'uf93-f8nk', doors = {}, doorTried = {}, doorTriedAt = 0, placing = null;
+  function applyDoors() {
+    var n = 0;
+    list.forEach(function (s) {
+      var at = doors[s.camis];
+      if (at && !s.lot && at[2] === s.building + '|' + s.street) { s.lat = at[0]; s.lng = at[1]; s.lot = 1; n++; }
+    });
+    return n;
+  }
+  /** Look up restaurants that have no exact position yet, a few at a time. Resolves true if any moved. */
+  function placeNew() {
+    if (placing) return placing;
+    if (applyDoors()) changed();          // rows merged since last time get their saved position back
+    var todo = list.filter(function (s) { return !s.lot && s.lat && /^\d/.test(s.building) && s.street && !doorTried[s.camis]; }).slice(0, 48);
+    if (!todo.length || navigator.onLine === false) return Promise.resolve(false);
+    var batches = [];
+    for (var i = 0; i < todo.length; i += 12) batches.push(todo.slice(i, i + 12));
+    placing = Promise.all(batches.map(function (batch) {
+      var where = batch.map(function (s) {
+        var digits = /^\d+(-\d+)?/.exec(s.building)[0];
+        return "(house_number='" + digits + "' and within_circle(the_geom," + s.lat + ',' + s.lng + ',200))';
+      }).join(' or ');
+      var url = DATA_HOST + ADDRESS_POINTS + '.json?$select=house_number,house_number_suffix,full_street_name,the_geom&$limit=1000&$where=' + encodeURIComponent(where);
+      return getJSON(url, 20000).then(function (rows) {
+        batch.forEach(function (s) {
+          doorTried[s.camis] = 1;
+          var house = houseKey(s.building), key = streetKey(s.street), best = null, bestFt = Infinity;
+          rows.forEach(function (r) {
+            var g = r.the_geom && r.the_geom.coordinates;
+            if (!g || streetKey(r.full_street_name) !== key) return;
+            var h = houseKey(r.house_number + (r.house_number_suffix || ''));
+            if (h !== house && h !== house.replace(/[A-Z]+$/, '')) return;
+            var ft = distanceFt({ lat: g[1], lng: g[0] }, s) + (h === house ? 0 : 50);   // an exact suffix match wins
+            if (ft < bestFt) { bestFt = ft; best = g; }
+          });
+          if (best && bestFt < 900) doors[s.camis] = [+best[1].toFixed(6), +best[0].toFixed(6), s.building + '|' + s.street];
+        });
+      }, function () { /* offline or refused: try again another time */ });
+    })).then(function () {
+      placing = null;
+      idb.set('doors', { map: doors, tried: doorTried, triedAt: doorTriedAt || (doorTriedAt = Date.now()) });
+      var moved = applyDoors();
+      if (moved) changed();
+      if (todo.length === 48) setTimeout(placeNew, 1500);     // more waiting: carry on in the background
+      return moved > 0;
+    });
+    return placing;
   }
 
   /** Pair each vegan-tagged OpenStreetMap place with the city restaurant it is. The city often files a
@@ -658,7 +732,7 @@
 
   root.SyferData = {
     ready: ready, sync: sync, newerScore: newerScore, basis: basis, letterFor: letterFor, flagged: flagged, refreshVegan: refreshVegan, transit: transit, refreshTransit: refreshTransit, nameScore: nameScore, search: search, detail: detail, kind: kind, starGrade: starGrade, SEVERITY: SEVERITY,
-    all: function () { return list; },
+    all: function () { return list; }, placeNew: placeNew, streetKey: streetKey,
     get: function (camis) { return index[camis] || null; },
     cuisines: function () {
       var seen = {};
