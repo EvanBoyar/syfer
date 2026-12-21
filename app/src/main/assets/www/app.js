@@ -144,7 +144,7 @@
   // ----------------------------------------------------------------- search
 
   var BOROS = ['Manhattan', 'Brooklyn', 'Queens', 'Bronx', 'Staten Island'];
-  var GRADES = [['A', 'Grade A'], ['B', 'Grade B'], ['C', 'Grade C'], ['pending', 'Starred: latest score, not the posted grade'], ['none', 'Not inspected yet']];
+  var GRADES = [['perfect', 'Perfect: zero points'], ['A', 'Grade A'], ['B', 'Grade B'], ['C', 'Grade C'], ['pending', 'Starred: latest score, not the posted grade'], ['none', 'Not inspected yet']];
   var SORTS = [['near', 'Closest to me'], ['best', 'Best results first'], ['worst', 'Worst results first'], ['latest', 'Latest inspection'], ['name', 'Name, A to Z']];
   var SORT_LABEL = { near: 'Closest first', best: 'Best first', worst: 'Worst first', latest: 'Latest first', name: 'A to Z', match: 'Best match' };
   var VEGAN = [['any', 'Fully vegan or vegan options'], ['only', 'Fully vegan only'], ['options', 'Vegan options, but not fully vegan']];
@@ -177,7 +177,7 @@
       return '<button class="chip' + (on ? ' on' : '') + '" data-act="' + act + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + (toggle ? '' : caret) + '</button>';
     }
     var sortLabel = SORT_LABEL[explore.order] || 'Sort';
-    var gradeLabel = filters.grade === 'pending' ? 'Starred grades' : filters.grade === 'none' ? 'Not inspected' : filters.grade ? 'Grade ' + filters.grade : 'Grade';
+    var gradeLabel = filters.grade === 'perfect' ? 'Perfect' : filters.grade === 'pending' ? 'Starred grades' : filters.grade === 'none' ? 'Not inspected' : filters.grade ? 'Grade ' + filters.grade : 'Grade';
     var closeLabel = filters.closure === 'now' ? 'Closed now' : filters.closure === 'year' ? 'Closed this year' : 'Closures';
     $('chips').innerHTML = chip('f-sort', sortLabel, filters.sortChosen) + chip('f-grade', gradeLabel, !!filters.grade) +
       chip('f-vegan', filters.vegan === 'only' ? 'Fully vegan' : filters.vegan === 'options' ? 'Vegan options' : filters.vegan ? 'Vegan-friendly' : 'Vegan', !!filters.vegan) + chip('f-cuisine', filters.cuisine || 'Cuisine', !!filters.cuisine) +
@@ -384,6 +384,7 @@
       if (!scored && i.score != null) scored = i;
       if (!food && isFoodSafety(i.type)) food = i;
       if (!lastClosure && D.isClosure(i.action)) lastClosure = i;
+      window.SyferPoints.split(i.viol, i.score);
     });
     // The page's own standing, computed from these rows, so it can be newer than the list.
     var now = {
@@ -400,14 +401,26 @@
 
   var detail = { camis: '', data: null, waiting: false, offline: false, token: 0 };
 
+  /** "7 points", "5 to 8 points", or '' when the city's total doesn't say. */
+  function ptsText(v) {
+    var p = v.pts;
+    if (!p) return '';
+    if (p.none) return 'not scored';
+    var n = p.lo === p.hi ? p.lo + (p.lo === 1 ? ' point' : ' points') : p.lo + ' to ' + p.hi + ' points';
+    return n + (p.shared ? ' for all pest findings' : '');
+  }
   function violHTML(list) {
     return '<ul class="vlist">' + list.map(function (v) {
+      var pts = ptsText(v);
       return '<li class="viol' + (v.crit ? ' crit' : '') + '">' +
         '<button class="viol-head" data-act="toggle" aria-expanded="false">' +
         '<span class="vicon">' + icon(ICONS[v.icon] || '') + '</span>' +
-        '<span><span class="vtitle">' + esc(v.title) + '</span><span class="vtag">' + (v.crit ? 'Critical' : 'General') + '</span></span>' + CHEV + '</button>' +
+        '<span><span class="vtitle">' + esc(v.title) + '</span><span class="vtag">' + (v.crit ? 'Critical' : 'General') + '</span>' +
+        (pts ? '<span class="vpts">, ' + pts + '</span>' : '') + '</span>' + CHEV + '</button>' +
         '<div class="viol-full" hidden><p>' + esc(v.text || 'The city recorded this violation without a description.') + '</p>' +
-        '<p class="src">Official wording' + (v.code ? ', violation code ' + esc(v.code) : '') + '</p></div></li>';
+        '<p class="src">Official wording' + (v.code ? ', violation code ' + esc(v.code) : '') + '</p>' +
+        (v.pts && !v.pts.none ? '<p class="src">The city publishes only the visit’s total. Syfer works out each violation’s points from that total and the city’s scoring table' +
+          (v.pts.lo === v.pts.hi ? '.' : ', and here more than one split fits.') + '</p>' : '') + '</div></li>';
     }).join('') + '</ul>';
   }
   function countsText(i) {
@@ -1110,7 +1123,7 @@
     var cur = filters[key];
     var h = '<div role="radiogroup" aria-label="' + esc(title) + '">' + (anyLabel ? [['', anyLabel]] : []).concat(options).map(function (o) {
       var val = o[0], on = key === 'sort' ? explore.order === val : cur === val;
-      var lead = key !== 'grade' || !val ? '' : val === 'none' ? '<span style="visibility:hidden">' + gchip('A', null) + '</span>' : gchip(val === 'pending' ? 'Z' : val, val === 'pending' ? 20 : null);
+      var lead = key !== 'grade' || !val ? '' : val === 'perfect' ? gchip('A', null) : val === 'none' ? '<span style="visibility:hidden">' + gchip('A', null) + '</span>' : gchip(val === 'pending' ? 'Z' : val, val === 'pending' ? 20 : null);
       return '<button class="opt" role="radio" aria-checked="' + on + '" data-act="pick" data-key="' + key + '" data-val="' + esc(val) + '">' +
         lead + '<span class="lab">' + esc(o[1]) + '</span>' + CHECK + '</button>';
     }).join('') + '</div>';

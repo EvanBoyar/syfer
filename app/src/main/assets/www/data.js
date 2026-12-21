@@ -463,10 +463,17 @@
     return letterFor(s.lscore) > s.grade ? s.lscore : null;
   }
   /** How worrying a restaurant is, for "worst first": standing, then points. */
+  /** The points that describe a restaurant now: the inspection its letter comes from, or else its most recent scored visit. */
+  function points(s) {
+    var b = basis(s);
+    if (b) return b.score;
+    if (s.lscore != null && s.ldate >= s.gradeDate) return s.lscore;
+    return s.pscore != null ? s.pscore : s.lscore;
+  }
   /** For "best first": lowest is best. Restaurants with no result at all go last. */
   function goodness(s) { return kind(s) === 'N' ? 1e9 : badness(s); }
   function badness(s) {
-    var n = newerScore(s), b = basis(s), sc = b ? b.score : s.pscore != null ? s.pscore : s.lscore || 0;
+    var n = newerScore(s), sc = points(s) || 0;
     return SEVERITY[kind(s)] * 1000 + (n != null ? 500 : 0) + Math.min(sc, 400);
   }
 
@@ -573,7 +580,7 @@
       if (f.phone && s.phone !== f.phone) continue;
       if (f.grade) {
         var k = kind(s);
-        if (f.grade === 'pending' ? k.length !== 2 : f.grade === 'none' ? k !== 'N' : k !== f.grade) continue;
+        if (f.grade === 'perfect' ? !(k === 'A' && points(s) === 0) : f.grade === 'pending' ? k.length !== 2 : f.grade === 'none' ? k !== 'N' : k !== f.grade) continue;
       }
       if (f.closure === 'now' && !s.closed) continue;
       if (f.closure === 'year' && !(s.lclosed && s.lclosed >= yearAgo)) continue;
