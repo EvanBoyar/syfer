@@ -151,6 +151,21 @@
 
   // sort starts as "closest to me"; until you pick one yourself, typing a name ranks by best match instead.
   var filters = { q: '', sort: 'near', sortChosen: false, grade: '', boro: '', cuisine: '', vegan: '', closure: '' };
+  // Filters and the sort are remembered between launches; the search text is not.
+  var KEPT = ['sort', 'grade', 'boro', 'cuisine', 'vegan', 'closure'];
+  try {
+    var kept = JSON.parse(localStorage.getItem('syfer.filters') || 'null');
+    if (kept) {
+      KEPT.forEach(function (k) { if (typeof kept[k] === 'string') filters[k] = kept[k]; });
+      filters.sortChosen = kept.sortChosen === true;
+      if (!filters.sort) filters.sort = 'near';
+    }
+  } catch (e) { /* start fresh */ }
+  function keepFilters() {
+    var o = { sortChosen: filters.sortChosen };
+    KEPT.forEach(function (k) { o[k] = filters[k]; });
+    try { localStorage.setItem('syfer.filters', JSON.stringify(o)); } catch (e) { /* not kept */ }
+  }
   var explore = { all: [], shown: 0, error: '', busy: true, token: 0, order: 'latest', noLoc: false };
 
   function anyFilter() { return filters.grade || filters.boro || filters.cuisine || filters.vegan || filters.closure; }
@@ -1348,11 +1363,12 @@
     'pick': function (el) {
       filters[el.dataset.key] = el.dataset.val;
       if (el.dataset.key === 'sort') filters.sortChosen = true;
+      keepFilters();
       goBack(); renderChips();
       if (el.dataset.key === 'sort' && el.dataset.val === 'near' && !here.pos) useLocation(); else runExplore();
     },
     'close-sheet': function () { goBack(); },
-    'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; renderChips(); runExplore(); },
+    'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; keepFilters(); renderChips(); runExplore(); },
     'retry-explore': function () { runExplore(); },
     'chips-more': function () { var el = $('chips'); el.scrollBy({ left: el.clientWidth * 0.7, behavior: 'smooth' }); },
     'refresh-near': refreshNear,
