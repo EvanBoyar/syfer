@@ -22,6 +22,7 @@ CITY = 'https://data.cityofnewyork.us/resource/'
 INSPECTIONS, TAX_LOTS = '43nn-pn8j', '64uk-42ks'
 STATE = 'https://data.ny.gov/resource/'
 SUBWAY_LINES, SUBWAY_STATIONS = 's692-irgq', '39hk-dx4f'  # published by the MTA
+GEOSEARCH = 'https://geosearch.planninglabs.nyc/v2/search'
 OVERPASS = ['https://overpass.openstreetmap.fr/api/interpreter', 'https://overpass-api.de/api/interpreter',
             'https://overpass.kumi.systems/api/interpreter']
 SHARDS = 64
@@ -150,6 +151,28 @@ def main():
         elif c and not r['slat']:
             r['lat'], r['lng'], r['lot'] = c[0], c[1], 1; moved += 1
     print('  %d of %d restaurants placed on their lot' % (moved, len(restaurants)), flush=True)
+
+    # ------------------------------------------- addresses the city left blank
+    # Some records have a street address but no coordinates. NYC's own geocoder fills most of them.
+    print('Finding restaurants the city left off the map…', flush=True)
+    def locate(r):
+        text = '%s %s, %s' % (r['building'], r['street'], r['boro'])
+        try:
+            found = json.loads(get(GEOSEARCH + '?' + urllib.parse.urlencode({'text': text, 'size': 1}), timeout=20, tries=2))['features']
+        except Exception:
+            return None
+        if not found: return None
+        p, (lng, lat) = found[0]['properties'], found[0]['geometry']['coordinates']
+        same_number = (p.get('housenumber') or '').replace('-', '') == r['building'].replace('-', '')
+        same_street = tokens(r['street'])[:1] == tokens(p.get('street') or '')[:1]
+        same_boro = (p.get('borough') or '').lower() == r['boro'].lower()
+        return (lat, lng) if same_number and same_street and same_boro and 40.4 < lat < 41 else None
+    blank = [r for r in restaurants if not r['lat'] and r['building'] and r['street'] and r['boro']]
+    placed = 0
+    with ThreadPoolExecutor(6) as pool:
+        for r, at in zip(blank, pool.map(locate, blank)):
+            if at: r['lat'], r['lng'], r['lot'] = round(at[0], 6), round(at[1], 6), 1; placed += 1
+    print('  placed %d of %d' % (placed, len(blank)), flush=True)
 
     # ------------------------------------------------------ vegan (OSM tags)
     print('Fetching OpenStreetMap vegan tags…', flush=True)

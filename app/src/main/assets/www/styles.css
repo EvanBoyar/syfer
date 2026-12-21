@@ -408,3 +408,7 @@ a { color: inherit; }
 .zone-panel .segment { margin-top: 10px; }
 .zone-panel .zgo .btn { height: 46px; min-height: 0; padding: 0 10px; }
 .mapview.picking #map-card, .mapview.picking #filter-btn, .mapview.picking #transit-btn { display: none; }
+
+/* The big badge keeps its own padding when it shows words. */
+.placard.big.word { padding: 9px 6px 0; }
+#update-bar { color: var(--ink); font-weight: 600; }

@@ -526,7 +526,7 @@
           return;
         }
         detail.data = d;
-      } else if (local && liveDone) {
+      } else if (local && (liveDone || !s.last)) {   // never inspected: nothing to wait for
         // Nothing on the phone and nothing from the city.
         if (live || !s.last) detail.data = buildDetail([], s, { source: live ? 'live' : 'bundled', at: Date.now() });
         else detail.offline = true;
@@ -1048,6 +1048,70 @@
     var checked = i.checkedAt ? 'Last checked ' + new Date(i.checkedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.' : 'Not checked for updates yet.';
     return plural(i.count, 'restaurant', 'restaurants') + ' on this phone, from city records published ' + fmtDate(i.recordDate) + '. ' + checked;
   }
+  // ------------------------------------------------------------ app updates
+  // New versions come from the project's GitHub releases. Android checks that an update is
+  // signed with the same key as this copy before it will install it.
+
+  var APP_VERSION = '';
+  try { APP_VERSION = NATIVE && NATIVE.version ? NATIVE.version() : ''; } catch (e) { /* older shell */ }
+  var LATEST = 'https://api.github.com/repos/EvanBoyar/syfer/releases/latest';
+  var update = { state: 'idle', version: '', url: '', detail: '' };
+  function isNewer(a, b) {
+    var x = String(a).split('.'), y = String(b).split('.');
+    for (var i = 0; i < Math.max(x.length, y.length); i++) {
+      var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
+      if (d) return d > 0;
+    }
+    return false;
+  }
+  function setUpdate(state, detail) {
+    update.state = state; update.detail = detail || '';
+    var box = $('app-update'); if (box) box.innerHTML = updateHTML();
+    var bar = $('update-bar'), show = /available|progress|confirm/.test(state) || (state === 'error' && update.version);
+    bar.hidden = !show;
+    if (show) bar.innerHTML = '<span>' + esc(updateText()) + '</span>' + (state === 'available' || state === 'error' ? '<button class="textbtn" data-act="app-install">Update</button>' : '');
+  }
+  function updateText() {
+    return { idle: '', checking: 'Checking…', current: 'You have the latest version.', available: 'Version ' + update.version + ' is available.',
+      progress: 'Downloading version ' + update.version + '… ' + (update.detail || 0) + '%', confirm: 'Android is installing it and may ask you to confirm.',
+      error: update.detail }[update.state];
+  }
+  function updateHTML() {
+    var st = update.state, can = !!(NATIVE && NATIVE.installUpdate), text = updateText();
+    return '<p>Version ' + esc(APP_VERSION || 'unknown') + (text ? '. ' + esc(text) : '') + '</p>' +
+      (!can ? '' : st === 'available' || (st === 'error' && update.version)
+        ? '<button class="btn" data-act="app-install" style="margin-top:12px">Install version ' + esc(update.version) + '</button>'
+        : st === 'idle' || st === 'current' || st === 'error'
+          ? '<button class="btn quiet" data-act="app-check" style="margin-top:12px">Check for a new version</button>' : '');
+  }
+  function checkUpdate() {
+    if (update.state === 'checking' || update.state === 'progress' || update.state === 'confirm') return;
+    setUpdate('checking');
+    fetch(LATEST, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (rel) {
+      try { localStorage.setItem('syfer.upcheck', String(Date.now())); } catch (e) { /* not kept */ }
+      var v = String(rel.tag_name || '').replace(/^v/, '');
+      var apk = (rel.assets || []).filter(function (a) { return /\.apk$/.test(a.name); })[0];
+      if (v && apk && isNewer(v, APP_VERSION)) { update.version = v; update.url = apk.browser_download_url; setUpdate('available'); }
+      else { update.version = ''; setUpdate('current'); }
+    }, function () { update.version = ''; setUpdate('error', 'Couldn’t reach GitHub. Check your connection and try again.'); });
+  }
+  function installUpdate() {
+    if (!update.url || !(NATIVE && NATIVE.installUpdate)) return;
+    setUpdate('progress', '0');
+    try { NATIVE.installUpdate(update.url); } catch (e) { setUpdate('error', 'This copy of Syfer can’t install updates.'); }
+  }
+  window.__syferUpdate = function (state, detail) { setUpdate(state, detail); };
+  /** Once a week, when the app is opened, look for a new version without being asked. */
+  function weeklyUpdateCheck() {
+    if (!(NATIVE && NATIVE.installUpdate) || !APP_VERSION) return;
+    var last = 0;
+    try { last = +localStorage.getItem('syfer.upcheck') || 0; } catch (e) { /* off */ }
+    if (Date.now() - last > 7 * 864e5) checkUpdate();
+  }
+
   function infoSheet() {
     openSheet('How grades work',
       '<div class="info">' +
@@ -1067,8 +1131,9 @@
       '<h4>Where this comes from, and how fresh it is</h4>' +
       '<p>Inspection records are from the NYC Department of Health and Mental Hygiene on NYC Open Data. Syfer keeps the whole list on your phone so it works without a connection, and picks up each day’s changes when it’s online. Syfer is independent and not affiliated with the city.</p>' +
       '<p id="data-status">' + esc(dataStatus()) + '</p>' +
-      '<button class="btn quiet" data-act="sync" style="margin-top:12px">Check for updates now</button>' +
+      '<button class="btn quiet" data-act="sync" style="margin-top:12px">Refresh the data now</button>' +
       '<p style="margin-top:14px">Map: © OpenStreetMap contributors, OpenFreeMap. Subway lines and stations: MTA open data, refreshed monthly.</p>' +
+      '<h4>This app</h4><div id="app-update">' + updateHTML() + '</div>' +
       '</div>');
   }
 
@@ -1317,6 +1382,8 @@
     'zone-pick-size': function (el) { zonePick.r = +el.dataset.r; drawZonePick(); },
     'zone-pick-ok': function () { backStack.pop(); endZonePick(true); syncBack(); },
     'zone-pick-cancel': function () { goBack(); },
+    'app-check': checkUpdate,
+    'app-install': installUpdate,
     'sync': function (el) {
       el.disabled = true; el.textContent = 'Checking…';
       D.sync(true).then(function (did) {
@@ -1379,7 +1446,8 @@
   }
 
   // Exposed for tests only.
-  window.__syferTest = { alerts: function () { return alerts; }, focusOnMap: focusOnMap, parseShare: parseShare, nameScore: nameScore, handleShare: handleShare, buildDetail: buildDetail, fmtDist: fmtDist,
+  window.__syferTest = {
+    update: function () { return update; }, setVersion: function (v) { APP_VERSION = v; }, checkUpdate: checkUpdate, alerts: function () { return alerts; }, focusOnMap: focusOnMap, parseShare: parseShare, nameScore: nameScore, handleShare: handleShare, buildDetail: buildDetail, fmtDist: fmtDist,
     map: function () { return map; }, ms: ms, orient: onOrientation };
 
   // ------------------------------------------------------------------- boot
@@ -1396,6 +1464,7 @@
     D.refreshVegan();
     pushAlertData();
     pushSaved();
+    weeklyUpdateCheck();
   }, function () {
     explore.busy = false; explore.error = 'Syfer’s restaurant list didn’t load. Close the app and open it again.';
     renderExplore();
