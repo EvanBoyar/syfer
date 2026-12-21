@@ -31,7 +31,12 @@
         </label>
         <div class="chips" id="chips" role="group" aria-label="Filters"></div>
       </header>
-      <h2 class="listhead" id="explore-head">Loading…</h2>
+      <div class="listbar">
+        <h2 class="listhead" id="explore-head">Loading…</h2>
+        <button class="iconbtn" id="explore-refresh" data-act="refresh-near" aria-label="Update my location and re-sort" hidden>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.2L3.5 9"/><path d="M3.5 4v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.2L20.5 15"/><path d="M20.5 20v-5h-5"/></svg>
+        </button>
+      </div>
       <div id="explore-list" class="list"></div>
       <div id="explore-more" class="more"></div>
     </section>
@@ -54,6 +59,15 @@
         <button class="fab" id="compass-btn" data-act="map-north" aria-label="Turn the map north-up" hidden>
           <svg class="ic" id="compass-needle" viewBox="0 0 24 24" aria-hidden="true"><path class="n" d="M12 3 15.2 12H8.8z"/><path class="s" d="M12 21 8.8 12h6.4z"/></svg>
         </button>
+      </div>
+      <div id="zone-pick" hidden>
+        <div id="zone-ring"></div>
+        <svg id="zone-pin" viewBox="0 0 24 32" aria-hidden="true"><path d="M12 31S2 19.5 2 11.5a10 10 0 0 1 20 0C22 19.5 12 31 12 31z"/><circle cx="12" cy="11.5" r="3.6"/></svg>
+        <div class="zone-panel">
+          <p>Move the map until the pin is on the place.</p>
+          <div class="segment" id="zone-pick-size" role="group" aria-label="Size"></div>
+          <div class="zgo"><button class="btn quiet" data-act="zone-pick-cancel">Cancel</button><button class="btn" data-act="zone-pick-ok">Ignore this area</button></div>
+        </div>
       </div>
       <div id="map-card" hidden></div>
     </section>

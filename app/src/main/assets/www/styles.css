@@ -388,3 +388,23 @@ a { color: inherit; }
 /* ---------- How an inspection relates to the grade shown ---------- */
 .inote { display: inline-block; margin-top: 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
 .inote.on { color: var(--ink); }
+
+/* ---------- Search: list header with refresh ---------- */
+.listbar { display: flex; align-items: center; justify-content: space-between; padding-right: 10px; }
+.listbar .listhead { flex: 1; min-width: 0; }
+#explore-refresh { flex: none; width: 44px; height: 44px; color: var(--muted); }
+#explore-refresh .ic { width: 20px; height: 20px; }
+#explore-refresh.busy .ic { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- Map: choosing a place to ignore ---------- */
+#zone-pick { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+#zone-ring { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid var(--ink); background: color-mix(in srgb, var(--ink) 14%, transparent); }
+#zone-pin { position: absolute; left: 50%; top: 50%; width: 36px; height: 48px; transform: translate(-50%, -97%); filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.4)); }
+#zone-pin path { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; }
+#zone-pin circle { fill: var(--surface); }
+.zone-panel { position: absolute; left: 10px; right: 10px; bottom: 10px; padding: 14px 14px 12px; pointer-events: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
+.zone-panel p { font-weight: 600; }
+.zone-panel .segment { margin-top: 10px; }
+.zone-panel .zgo .btn { height: 46px; min-height: 0; padding: 0 10px; }
+.mapview.picking #map-card, .mapview.picking #filter-btn, .mapview.picking #transit-btn { display: none; }

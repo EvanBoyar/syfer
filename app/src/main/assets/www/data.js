@@ -511,7 +511,7 @@
       if (f.phone && s.phone !== f.phone) continue;
       if (f.grade) {
         var k = kind(s);
-        if (f.grade === 'pending' ? k.length !== 2 : k !== f.grade) continue;
+        if (f.grade === 'pending' ? k.length !== 2 : f.grade === 'none' ? k !== 'N' : k !== f.grade) continue;
       }
       if (f.closure === 'now' && !s.closed) continue;
       if (f.closure === 'year' && !(s.lclosed && s.lclosed >= yearAgo)) continue;

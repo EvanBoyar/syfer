@@ -74,14 +74,14 @@
 
   var here = { pos: null, at: 0 };
   /** Current position, reusing a recent fix. Rejects with {geo:true, code}. */
-  function getPosition(maxAgeMs) {
+  function getPosition(maxAgeMs, fresh) {
     return new Promise(function (ok, fail) {
-      if (here.pos && Date.now() - here.at < maxAgeMs) return ok(here.pos);
+      if (!fresh && here.pos && Date.now() - here.at < maxAgeMs) return ok(here.pos);
       if (!navigator.geolocation) return fail({ geo: true, code: 0 });
       navigator.geolocation.getCurrentPosition(function (p) {
         here.pos = { lat: p.coords.latitude, lng: p.coords.longitude }; here.at = Date.now();
         ok(here.pos);
-      }, function (err) { fail({ geo: true, code: err && err.code }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+      }, function (err) { fail({ geo: true, code: err && err.code }); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: fresh ? 0 : 60000 });
     });
   }
   var loc = { ok: false, asked: false };
@@ -143,7 +143,7 @@
   // ----------------------------------------------------------------- search
 
   var BOROS = ['Manhattan', 'Brooklyn', 'Queens', 'Bronx', 'Staten Island'];
-  var GRADES = [['A', 'Grade A'], ['B', 'Grade B'], ['C', 'Grade C'], ['pending', 'Starred: latest score, not the posted grade']];
+  var GRADES = [['A', 'Grade A'], ['B', 'Grade B'], ['C', 'Grade C'], ['pending', 'Starred: latest score, not the posted grade'], ['none', 'Not inspected yet']];
   var SORTS = [['near', 'Closest to me'], ['worst', 'Worst results first'], ['latest', 'Latest inspection'], ['name', 'Name, A to Z']];
   var SORT_LABEL = { near: 'Closest first', worst: 'Worst first', latest: 'Latest first', name: 'A to Z', match: 'Best match' };
   var VEGAN = [['any', 'Fully vegan or vegan options'], ['only', 'Fully vegan only'], ['options', 'Vegan options, but not fully vegan']];
@@ -161,7 +161,7 @@
       return '<button class="chip' + (on ? ' on' : '') + '" data-act="' + act + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + (toggle ? '' : caret) + '</button>';
     }
     var sortLabel = SORT_LABEL[explore.order] || 'Sort';
-    var gradeLabel = filters.grade === 'pending' ? 'Starred grades' : filters.grade ? 'Grade ' + filters.grade : 'Grade';
+    var gradeLabel = filters.grade === 'pending' ? 'Starred grades' : filters.grade === 'none' ? 'Not inspected' : filters.grade ? 'Grade ' + filters.grade : 'Grade';
     var closeLabel = filters.closure === 'now' ? 'Closed now' : filters.closure === 'year' ? 'Closed this year' : 'Closures';
     $('chips').innerHTML = chip('f-sort', sortLabel, filters.sortChosen) + chip('f-grade', gradeLabel, !!filters.grade) +
       chip('f-boro', filters.boro || 'Borough', !!filters.boro) + chip('f-cuisine', filters.cuisine || 'Cuisine', !!filters.cuisine) +
@@ -207,16 +207,30 @@
     });
   }
 
+  /** The refresh button: take a brand-new location fix, then sort again. */
+  function refreshNear() {
+    var btn = $('explore-refresh');
+    if (btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    getPosition(0, true).then(function () { loc.ok = true; btn.classList.remove('busy'); runExplore(); }, function (e) {
+      btn.classList.remove('busy'); explore.error = geoErrorText(e); renderExplore();
+    });
+  }
+  function setHead(text) {
+    $('explore-head').textContent = text;
+    $('explore-refresh').hidden = !(text && !explore.busy && !explore.error && explore.order === 'near');
+  }
+
   function renderExplore() {
     var list = $('explore-list'), more = $('explore-more');
-    if (explore.busy) { $('explore-head').textContent = 'Loading…'; list.innerHTML = skeleton(7); more.innerHTML = ''; return; }
+    if (explore.busy) { setHead('Loading…'); list.innerHTML = skeleton(7); more.innerHTML = ''; return; }
     if (explore.error) {
-      $('explore-head').textContent = '';
+      setHead('');
       list.innerHTML = '';
       more.innerHTML = stateHTML(D.all().length ? 'Couldn’t sort by distance' : 'Something went wrong', explore.error, 'Try again', 'retry-explore');
       return;
     }
-    $('explore-head').textContent = exploreTitle();
+    setHead(exploreTitle());
     if (!explore.all.length) {
       list.innerHTML = '';
       more.innerHTML = stateHTML('No restaurants match', filters.vegan && filters.cuisine
@@ -985,7 +999,7 @@
     setTab('explore');
     var token = ++share.token;
     explore.token++; explore.busy = false; explore.all = [];
-    $('explore-head').textContent = 'Shared with Syfer';
+    $('explore-head').textContent = 'Shared with Syfer'; $('explore-refresh').hidden = true;
     $('explore-list').innerHTML = '';
     $('explore-more').innerHTML = '<div class="state"><div class="spinner" style="margin:0 auto 16px"></div><p>Looking up ' + (info.name ? '“' + esc(info.name) + '”' : 'that place') + ' in the city’s inspection records…</p></div>';
     D.ready.then(function () { return findShared(info); }).then(function (hit) {
@@ -1022,7 +1036,7 @@
     var cur = filters[key];
     var h = '<div role="radiogroup" aria-label="' + esc(title) + '">' + (anyLabel ? [['', anyLabel]] : []).concat(options).map(function (o) {
       var val = o[0], on = key === 'sort' ? explore.order === val : cur === val;
-      var lead = key === 'grade' && val ? gchip(val === 'pending' ? 'Z' : val, val === 'pending' ? 20 : null) : '';
+      var lead = key !== 'grade' || !val ? '' : val === 'none' ? '<span style="visibility:hidden">' + gchip('A', null) + '</span>' : gchip(val === 'pending' ? 'Z' : val, val === 'pending' ? 20 : null);
       return '<button class="opt" role="radio" aria-checked="' + on + '" data-act="pick" data-key="' + key + '" data-val="' + esc(val) + '">' +
         lead + '<span class="lab">' + esc(o[1]) + '</span>' + CHECK + '</button>';
     }).join('') + '</div>';
@@ -1123,7 +1137,7 @@
           '<div class="segment" id="zone-size" role="group" aria-label="Size">' + ZONE_SIZES.map(function (z, i) {
             return '<button data-act="zone-size" data-r="' + z[0] + '" aria-pressed="' + (i === 1) + '">' + z[1] + '</button>';
           }).join('') + '</div><div class="zgo"><button class="btn quiet" data-act="zone-here">Use where I am</button>' +
-          (map ? '<button class="btn quiet" data-act="zone-map">Use map centre</button>' : '') + '</div>' +
+          '<button class="btn quiet" data-act="zone-map">Choose on map</button></div>' +
           '<p id="zone-msg" class="zsub"></p></div>';
       }
       h += '</div>';
@@ -1139,12 +1153,66 @@
     drawBell();
   }
   window.__syferPerm = function () { redrawAlerts(); if (tab === 'saved') renderSaved(); };
-  function addZone(pos) {
-    var name = ($('zone-name').value || '').trim() || 'Place ' + (alerts.zones.length + 1);
+  function zoneDraft() {
     var pressed = document.querySelector('#zone-size [aria-pressed="true"]');
-    alerts.zones.push({ id: 'z' + Date.now(), name: name, lat: +pos.lat.toFixed(5), lng: +pos.lng.toFixed(5), r: pressed ? +pressed.dataset.r : 600 });
+    return { name: ($('zone-name').value || '').trim(), r: pressed ? +pressed.dataset.r : 600 };
+  }
+  function addZone(pos, draft) {
+    alerts.zones.push({ id: 'z' + Date.now(), name: draft.name || 'Place ' + (alerts.zones.length + 1), lat: +pos.lat.toFixed(5), lng: +pos.lng.toFixed(5), r: draft.r });
     zoneForm = false;
     storeAlerts(); redrawAlerts();
+  }
+
+  // Choosing a place on the map: the pin stays in the middle and you move the map under it.
+  // The ring around the pin is the true size of the area that will be ignored.
+  var zonePick = null, zoneRingBound = false;
+  function drawZoneRing() {
+    if (!zonePick || !map) return;
+    var metersPerPx = 78271.517 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, map.getZoom());
+    var d = 2 * zonePick.r * 0.3048 / metersPerPx;
+    $('zone-ring').style.width = $('zone-ring').style.height = d.toFixed(1) + 'px';
+  }
+  function drawZonePick() {
+    $('zone-pick-size').innerHTML = ZONE_SIZES.map(function (z) {
+      return '<button data-act="zone-pick-size" data-r="' + z[0] + '" aria-pressed="' + (zonePick.r === z[0]) + '">' + z[1] + '</button>';
+    }).join('');
+    fitZoneRing();
+  }
+  /** Zoom so the whole ring is on screen, at about two thirds of the map's width. */
+  function fitZoneRing() {
+    if (!zonePick || !map) return;
+    var box = $('map').getBoundingClientRect(), want = 0.62 * Math.min(box.width, box.height);
+    var zoom = Math.log(78271.517 * Math.cos(map.getCenter().lat * Math.PI / 180) * want / (2 * zonePick.r * 0.3048)) / Math.LN2;
+    map.easeTo({ zoom: Math.max(12, Math.min(18, zoom)), duration: 250 });
+    drawZoneRing();
+  }
+  function startZonePick() {
+    zonePick = zoneDraft();
+    goBack();                       // close the sheet
+    setTab('map');
+    pickSpot(-1);
+    $('zone-pick').hidden = false;
+    $('view-map').classList.add('picking');
+    pushBack(function () { endZonePick(false); });
+    drawZonePick();
+    (function wait() {
+      if (!zonePick) return;
+      if (!map) return void setTimeout(wait, 200);
+      if (!zoneRingBound) { zoneRingBound = true; map.on('move', drawZoneRing); }
+      map.resize();
+      fitZoneRing();
+    })();
+  }
+  /** Leave the picker; with save, add the place under the pin. Either way, back to the notifications sheet. */
+  function endZonePick(save) {
+    var draft = zonePick;
+    if (!draft) return;
+    zonePick = null;
+    $('zone-pick').hidden = true;
+    $('view-map').classList.remove('picking');
+    if (save && map) { var c = map.getCenter(); addZone({ lat: c.lat, lng: c.lng }, draft); }
+    setTab('explore');
+    alertsSheet();
   }
   /** Opened from an alert notification. */
   window.__syferOpen = function () {
@@ -1212,6 +1280,7 @@
     'close-sheet': function () { goBack(); },
     'clear-filters': function () { filters.grade = filters.boro = filters.cuisine = filters.closure = filters.vegan = ''; renderChips(); runExplore(); },
     'retry-explore': function () { runExplore(); },
+    'refresh-near': refreshNear,
     'more-explore': moreExplore,
     'go-explore': function () { setTab('explore'); },
     'back': function () { goBack(); },
@@ -1240,10 +1309,14 @@
     'zone-size': function (el) { Array.prototype.forEach.call(el.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b === el)); }); },
     'zone-del': function (el) { alerts.zones = alerts.zones.filter(function (z) { return z.id !== el.dataset.id; }); storeAlerts(); redrawAlerts(); },
     'zone-here': function () {
+      var draft = zoneDraft();
       $('zone-msg').textContent = 'Finding where you are…';
-      getPosition(60000).then(addZone, function (e) { $('zone-msg').textContent = geoErrorText(e); });
+      getPosition(60000).then(function (pos) { addZone(pos, draft); }, function (e) { if ($('zone-msg')) $('zone-msg').textContent = geoErrorText(e); });
     },
-    'zone-map': function () { var c = map.getCenter(); addZone({ lat: c.lat, lng: c.lng }); },
+    'zone-map': startZonePick,
+    'zone-pick-size': function (el) { zonePick.r = +el.dataset.r; drawZonePick(); },
+    'zone-pick-ok': function () { backStack.pop(); endZonePick(true); syncBack(); },
+    'zone-pick-cancel': function () { goBack(); },
     'sync': function (el) {
       el.disabled = true; el.textContent = 'Checking…';
       D.sync(true).then(function (did) {
